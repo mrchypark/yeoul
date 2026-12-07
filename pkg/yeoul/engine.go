@@ -57,6 +57,7 @@ type engine struct {
 	sequence uint64
 	cfg      Config
 	store    stateStore
+	idGen    func(string) string
 	poisoned error
 
 	sources  map[string]Source
@@ -470,7 +471,6 @@ func (e *engine) upsertEntityLocked(input EntityInput) (*Entity, error) {
 	if entity.Type != "" && input.Type != "" && entity.Type != input.Type {
 		return nil, errorf(ErrLifecycleInvalid, "entity type is immutable", map[string]any{"entity_id": id}, nil)
 	}
-	entity.Metadata = appendEntityHistory(entity.Metadata, entitySnapshotEntry(entity, now))
 	entity.SpaceID = firstNonEmpty(entity.SpaceID, spaceID)
 	entity.Namespace = firstNonEmpty(entity.Namespace, input.Namespace)
 	entity.Type = firstNonEmpty(entity.Type, input.Type)
@@ -868,7 +868,6 @@ func (e *engine) GetRecord(ctx context.Context, req GetRecordRequest) (*GetRecor
 }
 
 func (e *engine) GetEpisode(ctx context.Context, id string) (*Episode, error) {
-	_ = ctx
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	if err := e.poisonedErrorLocked(); err != nil {
@@ -883,7 +882,6 @@ func (e *engine) GetEpisode(ctx context.Context, id string) (*Episode, error) {
 }
 
 func (e *engine) GetEntity(ctx context.Context, id string) (*Entity, error) {
-	_ = ctx
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	if err := e.poisonedErrorLocked(); err != nil {
@@ -1032,7 +1030,6 @@ func entityDisplayNameMatches(entity Entity, canonicalName string, fold func(str
 }
 
 func (e *engine) GetFact(ctx context.Context, id string) (*Fact, error) {
-	_ = ctx
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	if err := e.poisonedErrorLocked(); err != nil {
@@ -1047,7 +1044,6 @@ func (e *engine) GetFact(ctx context.Context, id string) (*Fact, error) {
 }
 
 func (e *engine) GetSource(ctx context.Context, id string) (*Source, error) {
-	_ = ctx
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	if err := e.poisonedErrorLocked(); err != nil {
@@ -1145,9 +1141,6 @@ func (e *engine) saveLocked() error {
 // leaves it nil.
 var mutatePreSaveHook func()
 
-// mutateLocked runs fn under the engine lock and persists the mutated
-// state. When fn or the save fails, in-memory state is rolled back to the
-// pre-mutation snapshot so a failed write never leaks partial mutations.
 func (e *engine) mutateLocked(ctx context.Context, fn func() error) error {
 	// The caller's context governs the mutation. A canceled request is refused
 	// before any work, and refused again once the write lock is acquired, because
@@ -1157,9 +1150,6 @@ func (e *engine) mutateLocked(ctx context.Context, fn func() error) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	if err := e.ensureWritableLocked(); err != nil {
 		return err
 	}
@@ -1167,9 +1157,9 @@ func (e *engine) mutateLocked(ctx context.Context, fn func() error) error {
 	// shares a single commit instant. An atomic batch then becomes visible all at
 	// once: no historical cut can fall between the system times of its records.
 	e.txTime = e.now()
-	defer func() { e.txTime = time.Time{} }()
 	snapshot := e.snapshotLocked()
 	if err := fn(); err != nil {
+		e.txTime = time.Time{}
 		e.restoreLocked(snapshot)
 		return err
 	}
@@ -1181,23 +1171,22 @@ func (e *engine) mutateLocked(ctx context.Context, fn func() error) error {
 	// commit, and that window is still pre-commit work: nothing durable exists
 	// yet, so the mutation must roll back rather than commit an abandoned write.
 	if err := ctx.Err(); err != nil {
+		e.txTime = time.Time{}
 		e.restoreLocked(snapshot)
 		return err
 	}
-	if err := e.saveLocked(); err != nil {
+	err := e.saveLocked()
+	e.txTime = time.Time{}
+	if err != nil {
+		e.restoreLocked(snapshot)
 		if errors.Is(err, errStorageOutcomeUnknown) {
-			e.restoreLocked(snapshot)
 			e.poisoned = err
 			return errorf(ErrStorageFailed, "storage commit outcome is unknown; reopen the database before continuing", map[string]any{
 				"database_path": e.cfg.DatabasePath,
 			}, err)
 		}
-		e.restoreLocked(snapshot)
 		return err
 	}
-	// The save is the commit point. The context is not consulted once the save
-	// has begun, so cancellation racing the commit cannot mislabel durable work
-	// as skipped; the check above covers only the pre-commit window.
 	return nil
 }
 

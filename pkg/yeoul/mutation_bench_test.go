@@ -116,24 +116,23 @@ func mutateBenchHotEntity(ctx context.Context, f *benchMutationFixture) error {
 	return err
 }
 
-// trimBenchEntityHistory resets an entity's `_history` log back to `keep`
+// trimBenchEntityHistory trims an entity's EntityRevision entries back to `keep`
 // entries. Benchmark iterations call it between timed regions so the next
 // measured mutation starts from the same state size; without it the measured
-// record would grow by one entry per iteration and the reported per-mutation
+// state would grow by one revision per iteration and the reported per-mutation
 // cost would average over a growing state.
 func trimBenchEntityHistory(eng *engine, id string, keep int) {
-	entity, ok := eng.entities[id]
-	if !ok {
-		return
+	kept := 0
+	for revID, rev := range eng.entityRevisions {
+		if rev.EntityID != id {
+			continue
+		}
+		if kept < keep {
+			kept++
+			continue
+		}
+		delete(eng.entityRevisions, revID)
 	}
-	raw, ok := entity.Metadata[entityHistoryKey].([]any)
-	if !ok || len(raw) <= keep {
-		return
-	}
-	trimmed := make([]any, keep)
-	copy(trimmed, raw[:keep])
-	entity.Metadata = mergeAnyMap(entity.Metadata, map[string]any{entityHistoryKey: trimmed})
-	eng.entities[id] = entity
 }
 
 // BenchmarkMutationUpsertEntityScaling measures one public-API mutation that

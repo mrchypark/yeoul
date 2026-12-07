@@ -158,6 +158,14 @@ func metadataStableKey(metadata map[string]any) string {
 }
 
 func (e *engine) newIDLocked(prefix string) string {
+	if e.idGen != nil {
+		for {
+			id := e.idGen(prefix)
+			if !e.idExistsLocked(id) {
+				return id
+			}
+		}
+	}
 	for {
 		next := atomic.AddUint64(&e.sequence, 1)
 		id := fmt.Sprintf("%s_%06d", prefix, next)

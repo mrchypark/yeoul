@@ -3,7 +3,6 @@ package yeoul
 import (
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -116,19 +115,7 @@ func (e *engine) entityVersionAt(entity Entity, filter TemporalFilter, index *te
 	if !entity.UpdatedAt.After(*at) {
 		return cloneEntity(entity)
 	}
-
-	snapshots := entityHistorySnapshots(entity.Metadata)
-	if len(snapshots) == 0 {
-		return nil
-	}
-	asOf := *at
-	sort.Slice(snapshots, func(i, j int) bool { return snapshots[i].ChangedAt.Before(snapshots[j].ChangedAt) })
-	for _, snapshot := range snapshots {
-		if snapshot.ChangedAt.After(asOf) {
-			return snapshot.toEntity(entity.ID)
-		}
-	}
-	return cloneEntity(entity)
+	return nil
 }
 
 func (e *engine) appendFactRevisionLocked(fact Fact, kind string) {
@@ -282,7 +269,7 @@ func newEntityRevision(id string, entity Entity, kind string, txTime time.Time) 
 		Type:          entity.Type,
 		CanonicalName: entity.CanonicalName,
 		Aliases:       slices.Clone(entity.Aliases),
-		Metadata:      metadataWithoutEntityHistory(entity.Metadata),
+		Metadata:      cloneAnyMap(entity.Metadata),
 		CreatedAt:     entity.CreatedAt,
 		UpdatedAt:     entity.UpdatedAt,
 	}
