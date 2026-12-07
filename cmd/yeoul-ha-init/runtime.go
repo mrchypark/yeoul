@@ -66,10 +66,6 @@ func (r *managedRuntime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	handler.ServeHTTP(w, req)
 }
 
-type engineHealth interface {
-	Healthy() error
-}
-
 func (r *managedRuntime) serveReady(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodGet || !bearerAuthorized(req, r.token) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
@@ -79,14 +75,9 @@ func (r *managedRuntime) serveReady(w http.ResponseWriter, req *http.Request) {
 	r.mu.RLock()
 	active := r.active
 	stopping := r.stopping
-	eng := r.engine
 	r.mu.RUnlock()
 	if !active || stopping || r.backend == nil || r.backend.Ready(req.Context()) != nil {
 		http.Error(w, "storage not ready", http.StatusServiceUnavailable)
-		return
-	}
-	if hc, ok := eng.(engineHealth); ok && hc.Healthy() != nil {
-		http.Error(w, "engine poisoned", http.StatusServiceUnavailable)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

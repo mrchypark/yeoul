@@ -59,10 +59,6 @@ func cloneAnyMap(src map[string]any) map[string]any {
 	return cloneAnyMapValue(src, make(map[cloneVisitKey]reflect.Value))
 }
 
-func cloneAny(value any) any {
-	return cloneAnyValue(value, make(map[cloneVisitKey]reflect.Value))
-}
-
 func cloneAnyValue(value any, visited map[cloneVisitKey]reflect.Value) any {
 	switch typed := value.(type) {
 	case nil:

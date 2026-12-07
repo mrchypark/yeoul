@@ -262,18 +262,26 @@ func TestSparseTermScoreUsesFrequencyAndLength(t *testing.T) {
 }
 
 func TestSemanticSearchUsesVectorSimilarityFallback(t *testing.T) {
-	matched, _, _ := matchSearch(SearchModeKeyword, "observabilty", "observability signal")
+	matched, _, _ := matchSearchWithStats(SearchModeKeyword, "observabilty", "observability signal", nil)
 	if matched {
 		t.Fatal("expected keyword search not to match typo")
 	}
-	matched, _, reason := matchSearch(SearchModeSemantic, "observabilty", "observability signal")
+	matched, _, reason := matchSearchWithStats(SearchModeSemantic, "observabilty", "observability signal", nil)
 	if !matched || reason != "semantic_vector_similarity" {
 		t.Fatalf("expected semantic vector similarity match, got matched=%v reason=%q", matched, reason)
 	}
-	matched, _, reason = matchSearch(SearchModeHybrid, "observabilty", "observability signal")
+	matched, _, reason = matchSearchWithStats(SearchModeHybrid, "observabilty", "observability signal", nil)
 	if !matched || reason != "hybrid_vector_similarity" {
 		t.Fatalf("expected hybrid vector similarity match, got matched=%v reason=%q", matched, reason)
 	}
+}
+
+func unwrapYeoulError(err error) *Error {
+	var yeoulErr *Error
+	if errors.As(err, &yeoulErr) {
+		return yeoulErr
+	}
+	return nil
 }
 
 func TestDefaultSearchUsesHybridVectorSimilarity(t *testing.T) {
@@ -2568,7 +2576,11 @@ func TestEpisodeSourceKindFilterMissingSourceFailsClosed(t *testing.T) {
 	now := time.Now().UTC()
 	episode := Episode{ID: "ep:missing-source", SpaceID: "default", Kind: "note", Content: "missing source", SourceID: "src:missing", IngestedAt: now}
 	rawEng.episodes[episode.ID] = episode
-	if RecordPassesSearchFilters(ctx, eng, &episode, SearchRequest{Scope: ScopeFilter{SourceKinds: []string{"note"}}}) {
+	sr, err := eng.Search(ctx, SearchRequest{QueryText: "missing", Scope: ScopeFilter{SourceKinds: []string{"note"}}})
+	if err != nil {
+		t.Fatalf("search missing source: %v", err)
+	}
+	if len(sr.Hits) != 0 {
 		t.Fatal("expected missing source to fail closed")
 	}
 }

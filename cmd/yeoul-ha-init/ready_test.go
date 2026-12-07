@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,7 +19,7 @@ type readyTestBackend struct {
 func (b *readyTestBackend) Ready(context.Context) error { return b.readyErr }
 func (b *readyTestBackend) Close() error                { return nil }
 
-func TestManagedRuntimeReadyzReflectsEngineHealth(t *testing.T) {
+func TestManagedRuntimeReadyzReflectsStoppingState(t *testing.T) {
 	eng := newCloseEngine()
 	rt := newManagedRuntime(&readyTestBackend{}, "test-token", func(context.Context) (yeoul.Engine, error) {
 		return eng, nil
@@ -42,18 +41,8 @@ func TestManagedRuntimeReadyzReflectsEngineHealth(t *testing.T) {
 		t.Fatalf("healthy /readyz status = %d, want 204", rec.Code)
 	}
 
-	eng.healthyErr = errors.New("storage poisoned")
-	rec := doReady()
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("poisoned /readyz status = %d, want 503", rec.Code)
-	}
-	if !strings.Contains(rec.Body.String(), "engine poisoned") {
-		t.Fatalf("poisoned /readyz body = %q, want engine poisoned", rec.Body.String())
-	}
-
-	eng.healthyErr = nil
 	rt.markStopping()
-	rec = doReady()
+	rec := doReady()
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("stopping /readyz status = %d, want 503", rec.Code)
 	}

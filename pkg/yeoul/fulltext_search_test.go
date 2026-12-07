@@ -232,13 +232,6 @@ func TestFullTextReadOnlyWithoutReadyIndexIsNotSupported(t *testing.T) {
 	}
 }
 
-func TestRecordMatchesQueryDoesNotApproximateFullText(t *testing.T) {
-	record := Episode{Content: "alpha unrelated wording beta"}
-	if RecordMatchesQuery(SearchModeFullText, "alpha beta", record) {
-		t.Fatal("record-only matcher must not approximate native full-text semantics")
-	}
-}
-
 func hitIDs(hits []SearchHit) []string {
 	ids := make([]string, len(hits))
 	for i, hit := range hits {

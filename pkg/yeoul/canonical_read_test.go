@@ -308,39 +308,3 @@ func TestIncludedRelatedEntitiesRejectInvalidCanonicalTarget(t *testing.T) {
 		t.Fatalf("invalid cross-space target must not be included, got %+v", resp.Included.Entities)
 	}
 }
-
-func TestRecordPassesSearchFiltersCanonicalizesEntityAnchorsAtTemporalScope(t *testing.T) {
-	e, ctx := openIdentityTestEngine(t)
-	canonical, duplicate, _ := seedCanonicalPair(t, e)
-	currentReq := SearchRequest{AnchorIDs: []string{duplicate.ID}}
-	if !RecordPassesSearchFilters(ctx, e, canonical, currentReq) {
-		t.Fatal("expected a raw duplicate anchor to match the canonical entity")
-	}
-	if len(currentReq.AnchorIDs) != 1 || currentReq.AnchorIDs[0] != duplicate.ID {
-		t.Fatalf("filter helper mutated caller anchors: %#v", currentReq.AnchorIDs)
-	}
-
-	mergeAt := time.Date(2026, 1, 2, 1, 0, 0, 0, time.UTC)
-	e.mu.Lock()
-	duplicate.UpdatedAt = mergeAt.Add(time.Hour)
-	e.entities[duplicate.ID] = *duplicate
-	e.entityRevisions["entityrev-filter-before-merge"] = EntityRevision{
-		ID: "entityrev-filter-before-merge", EntityID: duplicate.ID, SpaceID: duplicate.SpaceID,
-		RevisionKind: "assert", TxTime: mergeAt, Type: duplicate.Type,
-		CanonicalName: duplicate.CanonicalName, CreatedAt: mergeAt.Add(-time.Hour), UpdatedAt: mergeAt,
-	}
-	unrelated := Entity{ID: "project:unrelated", SpaceID: "default", Type: "Project", CanonicalName: "Unrelated"}
-	e.entities[unrelated.ID] = unrelated
-	e.mu.Unlock()
-
-	old := mergeAt.Add(30 * time.Minute)
-	if RecordPassesSearchFilters(ctx, e, canonical, SearchRequest{Temporal: TemporalFilter{AsOf: &old}, AnchorIDs: []string{duplicate.ID}}) {
-		t.Fatal("pre-merge canonical entity must not match a duplicate anchor")
-	}
-	if !RecordPassesSearchFilters(ctx, e, duplicate, SearchRequest{Temporal: TemporalFilter{AsOf: &old}, AnchorIDs: []string{duplicate.ID}}) {
-		t.Fatal("pre-merge duplicate entity must match its raw anchor")
-	}
-	if RecordPassesSearchFilters(ctx, e, &unrelated, currentReq) {
-		t.Fatal("unrelated entity must remain excluded")
-	}
-}

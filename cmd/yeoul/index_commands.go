@@ -493,40 +493,6 @@ func writeProjectionArtifacts(root string, projections []projectionDocument, man
 	return manifestPath, projectionPath, nil
 }
 
-func writeProjectionManifest(root string, manifest projectionManifest) (string, error) {
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return "", err
-	}
-	manifestPath := filepath.Join(root, "yeoul-index.json")
-	data, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		return "", err
-	}
-	temp, err := os.CreateTemp(root, ".yeoul-index-*.json")
-	if err != nil {
-		return "", err
-	}
-	tempPath := temp.Name()
-	removeTemp := true
-	defer func() {
-		if removeTemp {
-			os.Remove(tempPath)
-		}
-	}()
-	if _, err := temp.Write(data); err != nil {
-		temp.Close()
-		return "", err
-	}
-	if err := temp.Close(); err != nil {
-		return "", err
-	}
-	if err := replaceProjectionFile(tempPath, manifestPath); err != nil {
-		return "", err
-	}
-	removeTemp = false
-	return manifestPath, nil
-}
-
 func replaceProjectionFile(tempPath, finalPath string) error {
 	if err := os.Rename(tempPath, finalPath); err == nil {
 		return nil

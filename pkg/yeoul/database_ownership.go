@@ -73,22 +73,6 @@ func resolveDatabasePathAliases(databasePath string) (string, error) {
 	}
 }
 
-// sameDatabasePath reports whether two spellings name one database. A marker or
-// a helper result written before the aliases were resolved carries the spelling
-// of its time, so an exact comparison would refuse to recognize the database it
-// describes and strand the recovery state that belongs to it.
-func sameDatabasePath(left, right string) bool {
-	if left == right {
-		return true
-	}
-	resolvedLeft, leftErr := resolveDatabasePathAliases(left)
-	resolvedRight, rightErr := resolveDatabasePathAliases(right)
-	if leftErr != nil || rightErr != nil {
-		return false
-	}
-	return resolvedLeft == resolvedRight
-}
-
 // acquireDatabaseOwnership takes the advisory lock that guards one database
 // path. exclusive is the migration lock; every ordinary open holds the shared
 // lock for the store's lifetime so a migration cannot snapshot a database that

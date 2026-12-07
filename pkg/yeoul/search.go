@@ -361,143 +361,6 @@ func (e *engine) searchCorpusStats(types []string, req SearchRequest, spaceID st
 	return stats
 }
 
-func RecordPassesSearchFilters(ctx context.Context, eng Engine, record any, req SearchRequest) bool {
-	// The canonical view of a fact endpoint is engine state, so it is only
-	// available when the caller passes the core engine; another Engine
-	// implementation falls back to the raw IDs.
-	var core *engine
-	if typed, ok := eng.(*engine); ok {
-		core = typed
-	}
-	return recordPassesSearchFilters(ctx, eng, core, record, req)
-}
-
-func recordPassesSearchFilters(ctx context.Context, eng Engine, core *engine, record any, req SearchRequest) bool {
-	switch value := record.(type) {
-	case *Fact:
-		current, err := eng.GetRecord(ctx, GetRecordRequest{Meta: req.Meta, Kind: "fact", ID: value.ID, Temporal: req.Temporal})
-		if err != nil {
-			return false
-		}
-		value, _ = current.Record.(*Fact)
-		if value == nil {
-			return false
-		}
-		if !req.Temporal.IncludeInactive && value.Status != factStatusActive {
-			return false
-		}
-		subjectID := value.SubjectID
-		objectID := value.ObjectID
-		var historyIndex *temporalIndex
-		if core != nil {
-			core.mu.RLock()
-			historyIndex = newTemporalIndex(core)
-			subjectID = core.canonicalEntityIDAtLocked(subjectID, req.Temporal, historyIndex)
-			objectID = core.canonicalEntityIDAtLocked(objectID, req.Temporal, historyIndex)
-			core.mu.RUnlock()
-		}
-		anchorIDs := req.AnchorIDs
-		if core != nil {
-			core.mu.RLock()
-			anchorIDs = core.canonicalEntityIDsAtLocked(req.AnchorIDs, req.Temporal, historyIndex)
-			core.mu.RUnlock()
-		}
-		if !matchesAnchors(anchorIDs, append([]string{value.ID, subjectID, objectID}, value.SupportingEpisodeIDs...)...) {
-			return false
-		}
-		if len(req.Predicates) > 0 && !slices.Contains(req.Predicates, value.Predicate) {
-			return false
-		}
-		if len(req.Scope.FactStatus) > 0 && !slices.Contains(req.Scope.FactStatus, value.Status) {
-			return false
-		}
-		if len(req.Scope.EntityTypes) > 0 {
-			subject, subjectErr := eng.GetRecord(ctx, GetRecordRequest{Meta: req.Meta, Kind: "entity", ID: value.SubjectID, Temporal: req.Temporal})
-			object, objectErr := eng.GetRecord(ctx, GetRecordRequest{Meta: req.Meta, Kind: "entity", ID: value.ObjectID, Temporal: req.Temporal})
-			var subjectEntity *Entity
-			var objectEntity *Entity
-			if subjectErr == nil {
-				subjectEntity, _ = subject.Record.(*Entity)
-			}
-			if objectErr == nil {
-				objectEntity, _ = object.Record.(*Entity)
-			}
-			if (subjectEntity == nil || !matchesEntityType(*subjectEntity, req.Scope.EntityTypes)) && (objectEntity == nil || !matchesEntityType(*objectEntity, req.Scope.EntityTypes)) {
-				return false
-			}
-		}
-		if len(req.Scope.GroupIDs) == 0 && len(req.Scope.SourceIDs) == 0 && len(req.Scope.SourceKinds) == 0 {
-			return true
-		}
-		for _, episodeID := range value.SupportingEpisodeIDs {
-			episode, err := eng.GetRecord(ctx, GetRecordRequest{Meta: req.Meta, Kind: "episode", ID: episodeID, Temporal: req.Temporal})
-			if err == nil && recordPassesSearchFilters(ctx, eng, core, episode.Record, SearchRequest{Meta: req.Meta, Scope: req.Scope, Temporal: req.Temporal}) {
-				return true
-			}
-		}
-		return false
-	case *Episode:
-		current, err := eng.GetRecord(ctx, GetRecordRequest{Meta: req.Meta, Kind: "episode", ID: value.ID, Temporal: req.Temporal})
-		if err != nil {
-			return false
-		}
-		value, _ = current.Record.(*Episode)
-		if value == nil {
-			return false
-		}
-		if !matchesAnchors(req.AnchorIDs, value.ID, value.SourceID) {
-			return false
-		}
-		if len(req.Predicates) > 0 {
-			return false
-		}
-		if len(req.Scope.GroupIDs) > 0 && !slices.Contains(req.Scope.GroupIDs, value.GroupID) {
-			return false
-		}
-		if len(req.Scope.SourceIDs) > 0 && !slices.Contains(req.Scope.SourceIDs, value.SourceID) {
-			return false
-		}
-		if len(req.Scope.SourceKinds) > 0 {
-			source, err := eng.GetRecord(ctx, GetRecordRequest{Meta: req.Meta, Kind: "source", ID: value.SourceID, Temporal: req.Temporal})
-			if err != nil || source == nil {
-				return false
-			}
-			sourceRecord, _ := source.Record.(*Source)
-			if sourceRecord == nil || sourceRecord.SpaceID != value.SpaceID || !slices.Contains(req.Scope.SourceKinds, sourceRecord.Kind) {
-				return false
-			}
-		}
-		return true
-	case *Entity:
-		current, err := eng.GetRecord(ctx, GetRecordRequest{Meta: req.Meta, Kind: "entity", ID: value.ID, Temporal: req.Temporal})
-		if err != nil {
-			return false
-		}
-		value, _ = current.Record.(*Entity)
-		if value == nil {
-			return false
-		}
-		if entityMarkedDuplicate(*value) {
-			return false
-		}
-		anchorIDs := req.AnchorIDs
-		entityID := value.ID
-		if core != nil {
-			core.mu.RLock()
-			historyIndex := newTemporalIndex(core)
-			entityID = core.canonicalEntityIDAtLocked(entityID, req.Temporal, historyIndex)
-			anchorIDs = core.canonicalEntityIDsAtLocked(req.AnchorIDs, req.Temporal, historyIndex)
-			core.mu.RUnlock()
-		}
-		if !matchesAnchors(anchorIDs, entityID) {
-			return false
-		}
-		return len(req.Predicates) == 0 && matchesEntityType(*value, req.Scope.EntityTypes)
-	default:
-		return false
-	}
-}
-
 func matchesEntityType(entity Entity, types []string) bool {
 	return len(types) == 0 || slices.Contains(types, entity.Type)
 }
@@ -516,20 +379,6 @@ func RecordSearchText(record any) string {
 	default:
 		return ""
 	}
-}
-
-// RecordMatchesQuery reports whether a record matches a query under an
-// in-process mode. Native full-text matches require the persisted index and
-// cannot be inferred from one record's text.
-func RecordMatchesQuery(mode SearchMode, query string, record any) bool {
-	if mode == "" {
-		mode = SearchModeHybrid
-	}
-	if mode == SearchModeFullText {
-		return false
-	}
-	matched, _, _ := matchSearchWithStats(mode, query, RecordSearchText(record), nil)
-	return matched
 }
 
 func validFactStatus(status string) bool {
@@ -573,10 +422,6 @@ func (e *engine) graphExpansionScoreLocked(seeds map[string]float64, fact Fact, 
 		}
 	}
 	return best
-}
-
-func matchSearch(mode SearchMode, query, text string) (bool, float64, string) {
-	return matchSearchWithStats(mode, query, text, nil)
 }
 
 func matchSearchWithStats(mode SearchMode, query, text string, stats *sparseCorpusStats) (bool, float64, string) {

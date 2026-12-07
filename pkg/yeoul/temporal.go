@@ -1,9 +1,7 @@
 package yeoul
 
 import (
-	"fmt"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -351,9 +349,6 @@ func matchesScopeForEpisode(episode Episode, scope ScopeFilter, sources map[stri
 	return true
 }
 
-// RecordPassesSearchFilters applies Yeoul's canonical search post-filter to
-// records returned by the core engine.
-
 func asOfTime(filter TemporalFilter) *time.Time {
 	return filter.AsOf
 }
@@ -428,16 +423,4 @@ func chooseTime(primary, fallback time.Time) time.Time {
 		return primary
 	}
 	return fallback
-}
-
-func parseMaybeTime(value any) time.Time {
-	raw := strings.TrimSpace(fmt.Sprint(value))
-	if raw == "" || raw == "<nil>" {
-		return time.Time{}
-	}
-	parsed, err := time.Parse(time.RFC3339Nano, raw)
-	if err != nil {
-		return time.Time{}
-	}
-	return parsed
 }

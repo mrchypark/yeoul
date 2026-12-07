@@ -17,15 +17,10 @@ type closeEngine struct {
 	yeoul.Engine
 	closeCount atomic.Int32
 	closed     chan struct{}
-	healthyErr error
 }
 
 func newCloseEngine() *closeEngine {
 	return &closeEngine{closed: make(chan struct{})}
-}
-
-func (e *closeEngine) Healthy() error {
-	return e.healthyErr
 }
 
 func (e *closeEngine) Close(context.Context) error {

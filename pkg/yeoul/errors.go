@@ -1,7 +1,6 @@
 package yeoul
 
 import (
-	"errors"
 	"fmt"
 	"time"
 )
@@ -60,13 +59,4 @@ func errorf(code ErrorCode, message string, details map[string]any, cause error)
 		Cause:     cause,
 		Timestamp: time.Now().UTC(),
 	}
-}
-
-// unwrapYeoulError는 에러 체인에서 Error 타입을 추출합니다.
-func unwrapYeoulError(err error) *Error {
-	var yeoulErr *Error
-	if errors.As(err, &yeoulErr) {
-		return yeoulErr
-	}
-	return nil
 }
