@@ -11,6 +11,25 @@ You are using Yeoul Core as a memory substrate, not as an agent runtime.
 5. Mark contradictions and supersession explicitly.
 6. Treat policy files as guidance for behavior, not as storage guarantees.
 
+## Epistemic layers
+
+Separate memory into four layers so tentative patterns and summaries do not pollute confirmed facts:
+
+1. **Episode (Experience)**: Raw source records, interaction logs, context, and evidence.
+2. **Observation**: Evidence-backed synthesis across episodes (for example, a recurring pattern or tentative operational finding) that is not yet a confirmed durable `Fact`. Record supporting episode IDs, `proof_count`, and confidence tier; promote to a `Fact` only when confirmed durable, or `supersede` when disproven.
+3. **Fact**: Confirmed durable claims (decisions, constraints, status, ownership, dependencies, definitions, validated conclusions).
+4. **MentalModel (Derived Standing Briefing)**: A living summary for a major project, component, or domain. Treat `MentalModel` strictly as a derived view, never as primary truth that overrides active `Fact`s. Every `MentalModel` update must cite its backing active `Fact` and `Episode` IDs and use `fact supersede` instead of silent in-place overwriting.
+
+## Evidence strength rules
+
+When writing or interpreting `Observation`s and `Fact`s, record and weigh evidence strength explicitly:
+
+- `confirmed_decision` / `validated_conclusion`: Explicit user/team decision or verified test/benchmark outcome.
+- `validated_pattern`: `Observation` corroborated across multiple independent episodes (`proof_count >= 2`).
+- `single_observation`: Single-episode inference not yet corroborated.
+
+Prefer `confirmed_decision`, `validated_conclusion`, and multi-episode `validated_pattern` claims over `single_observation` inferences. When reporting from memory, surface the evidence basis (`proof_count` or source type) alongside time context whenever certainty matters.
+
 ## Explicit memory flow
 
 Use episodes for context and evidence. Use facts for decisions, status, ownership, dependencies, and other reusable state.
@@ -26,6 +45,14 @@ When a conversation produces durable memory:
 7. Use `yeoul fact supersede` or `yeoul fact retract` for lifecycle changes instead of editing old facts. A `SUPERSEDES` assertion never substitutes for `fact supersede`.
 8. Use `--as-of` for knowledge/lifecycle time and `--valid-at` for domain validity.
 9. Read back with `fact lookup` and `provenance`; use `neighborhood` for relationships and `timeline` for lifecycle changes.
+
+## Reflect cycle
+
+In addition to `Search first` and `Write`, run a bounded `Reflect` cycle at milestone boundaries (such as PR merge, phase completion, or when unpromoted episodes accumulate on a topic):
+
+1. Review recent `Episode`s and `Observation`s to identify recurring patterns (`proof_count >= 2`) ready for `Observation` capture or `Fact` promotion.
+2. Check for contradictions or stale active `Fact`s and resolve them explicitly with `fact supersede --confirm` or `fact retract --confirm`.
+3. Refresh the relevant `MentalModel` standing briefing so it reflects the current active `Fact` set and cites its supporting IDs.
 
 ## Authority and privacy
 

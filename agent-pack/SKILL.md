@@ -25,7 +25,13 @@ Fact candidates include confirmed decisions, durable rules or constraints, curre
 If the exchange is fact-worthy but missing the subject, claim, scope, time/status, or supporting context needed for a reliable fact, ask a focused clarification instead of asserting a weak fact.
 
 Episodes preserve background, evidence, context, source, and provenance. Facts are promoted durable claims, not copies of every episode. Every fact needs at least one supporting episode.
+Between raw `Episode`s and confirmed `Fact`s, use `Observation` for recurring patterns or tentative findings backed by episodes (`proof_count`, confidence tier) before promoting them to `Fact`s. For major projects or components, maintain a `MentalModel` as a derived standing briefing that cites active `Fact` and `Episode` IDs and updates via `fact supersede` rather than silent overwriting.
 Episode content should fit the fact type: decisions need context/options/why/tradeoffs; status needs previous/new state and as-of time; corrections need wrong/right/reason; benchmarks need setup/metric/result/decision impact; ownership needs owner/scope; dependencies/relationships need subject/object/relation/evidence; preferences need holder/scope/default; definitions need term/scope/meaning; repeated problems need symptom/root cause/resolution; rules need scope/exceptions.
+
+## Evidence strength and Reflect cycle
+
+Weigh and record evidence strength: prefer `confirmed_decision`, `validated_conclusion`, and multi-episode `validated_pattern` (`proof_count >= 2`) over `single_observation` inferences.
+At milestone boundaries (such as PR merge, phase completion, or accumulated episodes on a topic), run a `Reflect` cycle: review recent `Episode`s and `Observation`s for promotion, resolve stale or conflicting `Fact`s via `fact supersede`/`retract`, and refresh the relevant `MentalModel` briefing.
 
 ## Structured-memory checkpoint
 

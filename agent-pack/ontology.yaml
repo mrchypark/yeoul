@@ -10,6 +10,8 @@ entity_types:
   - File
   - Decision
   - Issue
+  - Observation
+  - MentalModel
 
 predicates:
   - OWNS
@@ -20,6 +22,8 @@ predicates:
   - MENTIONED_IN
   - CHANGED_TO
   - SUPERSEDES
+  - OBSERVED
+  - SYNTHESIZES
 
 dedup:
   Person:
@@ -28,3 +32,5 @@ dedup:
     keys: [url, canonical_name]
   File:
     keys: [path, repository]
+  MentalModel:
+    keys: [canonical_name]
