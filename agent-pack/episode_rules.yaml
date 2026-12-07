@@ -27,6 +27,8 @@ fact_promotion:
     - implementation logs without durable rule or conclusion
     - review notes without reusable decision, correction, rule, relationship, preference, or definition
     - exploratory or ambiguous context
+    - single-incident observations not yet corroborated or promoted to a durable fact (keep as episode or Observation)
+    - derived mental model summaries without a new underlying durable claim (treat MentalModel as a derived view, not a replacement for Facts)
 
 promote_to_episode:
   - name: decision
@@ -67,6 +69,11 @@ promote_to_episode:
   - name: validated_conclusion
     when:
       contains_any: ["validated", "benchmark conclusion", "evaluation result", "검증", "벤치", "평가 결과"]
+    priority: medium
+
+  - name: observation_pattern
+    when:
+      contains_any: ["observed", "pattern", "recurring", "tends to", "관찰", "패턴", "반복"]
     priority: medium
 
 drop:

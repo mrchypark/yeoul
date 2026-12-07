@@ -14,13 +14,13 @@ recipes:
     filters:
       fact_status: active
     expand:
-      entity_types: [Project, Task, Repository, File, Issue, Document, Person, Decision]
+      entity_types: [Project, Task, Repository, File, Issue, Document, Person, Decision, MentalModel, Observation]
 
   project_memory:
     description: Retrieve project-level context.
     strategy: neighborhood
     expand:
-      entity_types: [Project, Task, Decision, Document]
+      entity_types: [Project, Task, Decision, Document, MentalModel, Observation]
 
   contradiction_check:
     description: Find facts that may conflict with a new fact.
