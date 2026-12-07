@@ -147,18 +147,26 @@ paths do not need renaming.
 
 ### Current source dependencies
 
-The current source dependencies are Rhiza v0.27.6 and `latticedb-go` v0.13.0;
+The current source dependencies are Rhiza v0.29.0 and `latticedb-go` v0.17.0;
 Rhiza requires Go 1.27.4. The read-only Local WAL inspection and pending
 recorder recovery behavior documented for Rhiza v0.23.0 remains part of the
 Local path. The
-[v0.27.6 release](https://github.com/mrchypark/rhiza/releases/tag/v0.27.6)
-includes local-WAL compaction concurrency and recovery fixes, Darwin checkpoint
-clone fixes, and SQL result-retention barrier updates. This dependency update
-does not establish Yeoul Local object-store recovery, Local emptyDir WAL
-compaction, managed HA qualification, or a Local archive-format conversion.
+[v0.28.0 release](https://github.com/mrchypark/rhiza/releases/tag/v0.28.0)
+upgraded the LatticeDB Go SDK and changed the Graph catalog format, and
+[v0.29.0](https://github.com/mrchypark/rhiza/releases/tag/v0.29.0) added
+multi-namespace operator support and `spec.runtimeProfileRef`. A catalog
+written by v0.17.0 is rejected by v0.16.1, including read-only opens; rolling
+back the SDK or running mixed-version HA is unsupported. Back up and retain the
+original before upgrading stored Graph data. Do not use this dependency update
+to migrate an existing user database: migration requires a separately
+qualified plan and isolated validation. Rhiza v0.27.6 separately included
+local-WAL compaction concurrency and recovery fixes, Darwin checkpoint clone
+fixes, and SQL result-retention barrier updates. Neither release establishes
+Yeoul Local object-store recovery, Local emptyDir WAL compaction, or managed HA
+qualification.
 
 The following provider-run evidence is historical and applies to the Rhiza
-v0.21.1/v0.21.2 baseline, not v0.27.6. Rhiza local backup uses `BeforeAck`: a
+v0.21.1/v0.21.2 baseline, not v0.28.0. Rhiza local backup uses `BeforeAck`: a
 successful write acknowledgement means the corresponding archive durability
 work completed before the acknowledgement was returned. This is not a claim of
 provider parity or a guarantee against
