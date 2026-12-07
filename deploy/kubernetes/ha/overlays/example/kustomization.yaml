@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+namespace: yeoul-ha-example
+images:
+  - name: yeoul-ha
+    newName: registry.example.invalid/yeoul
+    digest: sha256:REPLACE_WITH_HA_IMAGE_DIGEST

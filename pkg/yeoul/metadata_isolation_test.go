@@ -273,21 +273,28 @@ func TestMetadataContainersIsolatedFromEntityHistory(t *testing.T) {
 			}
 			rawEng := eng.(*engine)
 			rawEng.mu.RLock()
-			stored := rawEng.entities[entity.ID]
+			var assertRev EntityRevision
+			found := false
+			for _, rev := range rawEng.entityRevisions {
+				if rev.EntityID == entity.ID && rev.CanonicalName == "before "+tc.name {
+					assertRev = *cloneEntityRevision(rev)
+					found = true
+					break
+				}
+			}
 			rawEng.mu.RUnlock()
-			snapshots := entityHistorySnapshots(stored.Metadata)
-			if len(snapshots) == 0 {
-				t.Fatalf("expected an entity history snapshot, got %#v", stored.Metadata)
+			if !found {
+				t.Fatalf("expected an assert entity revision for %q", entity.ID)
 			}
-			if !tc.intact(snapshots[0].Metadata) {
-				t.Fatalf("history snapshot lost the original metadata: %#v", snapshots[0].Metadata)
+			if !tc.intact(assertRev.Metadata) {
+				t.Fatalf("entity revision lost the original metadata: %#v", assertRev.Metadata)
 			}
-			tc.mutate(snapshots[0].Metadata)
+			tc.mutate(assertRev.Metadata)
 			rawEng.mu.RLock()
-			storedAgain := rawEng.entities[entity.ID]
+			storedAgain := rawEng.entityRevisions[assertRev.ID]
 			rawEng.mu.RUnlock()
-			if !tc.intact(entityHistorySnapshots(storedAgain.Metadata)[0].Metadata) {
-				t.Fatalf("history mutation leaked into engine state: %#v", storedAgain.Metadata)
+			if !tc.intact(storedAgain.Metadata) {
+				t.Fatalf("revision mutation leaked into engine state: %#v", storedAgain.Metadata)
 			}
 		})
 	}

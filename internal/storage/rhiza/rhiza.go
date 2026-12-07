@@ -4,7 +4,6 @@ package rhiza
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -74,12 +73,8 @@ SET r.kind = row.kind, r.id = row.id, r.payload = row.payload, r.search_text = r
 		Args:   map[string]any{"rows": rows},
 		Events: []engine.GraphStreamEvent{{Stream: "yeoul.catalog.v1", Kind: "records.changed", Payload: map[string]any{"keys": keys}}},
 	}
-	encoded, err := json.Marshal(command)
-	if err != nil {
+	if err := CheckCommandSize(command); err != nil {
 		return err
-	}
-	if len(encoded) > 96<<10 {
-		return &MutationTooLargeError{EncodedBytes: len(encoded), Limit: 96 << 10}
 	}
 	response, err := db.db.GraphExecute(ctx, command)
 	if err == nil {
@@ -179,20 +174,11 @@ func (db *DB) Records(ctx context.Context) ([]Record, error) {
 		if len(result.Rows) != 1 {
 			return nil, fmt.Errorf("Rhiza Yeoul catalog references missing or duplicate record %q", key)
 		}
-		row := result.Rows[0]
-		if len(row) != 6 {
-			return nil, fmt.Errorf("Rhiza YeoulRecord row has %d columns", len(row))
-		}
-		gotKey, keyOK := row[0].(string)
-		kind, kindOK := row[1].(string)
-		id, idOK := row[2].(string)
-		payload, payloadOK := row[3].(string)
-		searchText, searchOK := row[4].(string)
-		deleted, deletedOK := row[5].(bool)
-		if !keyOK || !kindOK || !idOK || !payloadOK || !searchOK || !deletedOK || gotKey != key {
+		rec, err := ParseRecordRow(result.Rows[0])
+		if err != nil || rec.Key != key {
 			return nil, fmt.Errorf("Rhiza YeoulRecord row has invalid properties for %q", key)
 		}
-		records = append(records, Record{Key: gotKey, Kind: kind, ID: id, Payload: payload, SearchText: searchText, Deleted: deleted})
+		records = append(records, rec)
 	}
 	return records, nil
 }
@@ -205,17 +191,5 @@ func (db *DB) Search(ctx context.Context, query string) ([]Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows := make([]Record, 0, len(result.Rows))
-	for _, row := range result.Rows {
-		if len(row) != 2 {
-			return nil, fmt.Errorf("Rhiza search row has %d columns", len(row))
-		}
-		kind, kindOK := row[0].(string)
-		id, idOK := row[1].(string)
-		if !kindOK || !idOK {
-			return nil, fmt.Errorf("Rhiza search row has invalid properties")
-		}
-		rows = append(rows, Record{Kind: kind, ID: id})
-	}
-	return rows, nil
+	return ParseSearchRows(result.Rows)
 }
