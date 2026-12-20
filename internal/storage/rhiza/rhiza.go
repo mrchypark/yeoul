@@ -12,9 +12,20 @@ import (
 
 const pageSize = 64
 
+const recordByKeyQuery = `MATCH (r:YeoulRecord {key: $key}) RETURN r.key, r.kind, r.id, r.payload, r.search_text, r.deleted`
+
 type DB struct{ db *engine.DB }
 
 func Supported() bool { return true }
+
+func yeoulGraphNodePropertyIndexes() []engine.GraphNodePropertyIndex {
+	// Yeoul's exact-key reads and conditional writes use YeoulRecord.key.
+	// The search query's kind IN predicate cannot use a node property index,
+	// and deleted is a low-cardinality filter.
+	return []engine.GraphNodePropertyIndex{
+		{Label: "YeoulRecord", Property: "key"},
+	}
+}
 
 func Open(dataDir string, backups ...*ObjectStoreConfig) (*DB, error) {
 	if len(backups) > 1 {
@@ -28,7 +39,7 @@ func Open(dataDir string, backups ...*ObjectStoreConfig) (*DB, error) {
 		Local:                         true,
 		NodeID:                        "yeoul-local",
 		DataDir:                       dataDir,
-		LocalGraphNodePropertyIndexes: []engine.GraphNodePropertyIndex{{Label: "YeoulRecord", Property: "key"}},
+		LocalGraphNodePropertyIndexes: yeoulGraphNodePropertyIndexes(),
 	}
 	if backup != nil {
 		config.ObjStoreProvider = backup.Provider
@@ -165,7 +176,7 @@ func (db *DB) Records(ctx context.Context) ([]Record, error) {
 			return nil, err
 		}
 		result, err := db.db.GraphQuery(ctx, engine.GraphQueryRequest{
-			Cypher: `MATCH (r:YeoulRecord {key: $key}) RETURN r.key, r.kind, r.id, r.payload, r.search_text, r.deleted`,
+			Cypher: recordByKeyQuery,
 			Args:   map[string]any{"key": key}, Consistency: engine.ConsistencyLocal,
 		})
 		if err != nil {

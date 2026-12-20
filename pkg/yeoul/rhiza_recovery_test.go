@@ -286,7 +286,7 @@ func TestRhizaObjectStoreFullLossRecovery(t *testing.T) {
 	}
 }
 
-func TestRhiza0212DatabaseOpensWithCurrentSDK(t *testing.T) {
+func TestRhizaRejectsPre038PhysicalDatabase(t *testing.T) {
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "rhiza-v0212")
 	fixtureCtx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
@@ -301,51 +301,12 @@ func TestRhiza0212DatabaseOpensWithCurrentSDK(t *testing.T) {
 
 	ctx := context.Background()
 	eng, err := Open(ctx, Config{Driver: StorageDriverRhiza, DatabasePath: dbPath})
-	if err != nil {
-		t.Fatalf("open v0.21.2 database with selected Rhiza SDK: %v", err)
+	if err == nil {
+		_ = eng.Close(ctx)
+		t.Fatal("unexpectedly opened pre-v0.38 physical database")
 	}
-	defer func() {
-		if err := eng.Close(ctx); err != nil {
-			t.Errorf("close cross-version database: %v", err)
-		}
-	}()
-	state, err := Snapshot(ctx, eng)
-	if err != nil {
-		t.Fatalf("snapshot cross-version database: %v", err)
-	}
-	if episode, ok := state.Episodes["ep:rhiza-v0212-fixture"]; !ok || episode.Content != "cross-version archive observatory marker" {
-		t.Fatalf("cross-version episode missing: %#v", episode)
-	}
-	if entity, ok := state.Entities["entity:rhiza-v0212-fixture"]; !ok || entity.CanonicalName != "Revised Archive" {
-		t.Fatalf("cross-version entity revision missing: %#v", entity)
-	}
-	if fact, ok := state.Facts["fact:rhiza-v0212-old"]; !ok || fact.Status != factStatusSuperseded {
-		t.Fatalf("cross-version superseded fact missing: %#v", fact)
-	}
-	if fact, ok := state.Facts["fact:rhiza-v0212-current"]; !ok || fact.ValueText != "current value" || fact.Status != factStatusActive {
-		t.Fatalf("cross-version active fact missing: %#v", fact)
-	}
-	if len(state.FactRevisions) < 2 || len(state.EntityRevisions) < 2 {
-		t.Fatalf("cross-version history missing: fact revisions=%d entity revisions=%d", len(state.FactRevisions), len(state.EntityRevisions))
-	}
-	oldFact := state.Facts["fact:rhiza-v0212-old"]
-	asOf := oldFact.CreatedAt
-	historical, err := eng.LookupFacts(ctx, FactLookupRequest{
-		SubjectIDs: []string{oldFact.SubjectID},
-		Temporal:   TemporalFilter{AsOf: &asOf, IncludeInactive: true},
-	})
-	if err != nil || !recoveryFactHas(historical.Facts, oldFact.ID) || recoveryFactHas(historical.Facts, "fact:rhiza-v0212-current") {
-		t.Fatalf("cross-version as-of fact history missing: facts=%#v err=%v", historical.Facts, err)
-	}
-	timeline, err := eng.Timeline(ctx, TimelineRequest{
-		AnchorIDs: []string{oldFact.SubjectID}, Temporal: TemporalFilter{AsOf: &asOf},
-	})
-	if err != nil || !recoveryTimelineHas(timeline.Events, "evt:fact:rhiza-v0212-old:created") || recoveryTimelineHas(timeline.Events, "evt:fact:rhiza-v0212-current:created") {
-		t.Fatalf("cross-version as-of timeline missing: events=%#v err=%v", timeline.Events, err)
-	}
-	provenance, err := eng.Provenance(ctx, ProvenanceRequest{Kind: "fact", ID: "fact:rhiza-v0212-current"})
-	if err != nil || !recoveryProvenanceHas(provenance.Nodes, "ep:rhiza-v0212-fixture") {
-		t.Fatalf("cross-version provenance missing: provenance=%#v err=%v", provenance, err)
+	if !strings.Contains(err.Error(), "YEOUL_STORAGE_FAILED") {
+		t.Fatalf("unexpected open failure: %v", err)
 	}
 }
 

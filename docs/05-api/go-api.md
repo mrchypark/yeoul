@@ -80,14 +80,31 @@ Yeoul has no separate archive-format validator, and compatibility with other
 existing archives is not guaranteed. Upgrading the dependency does not convert
 pre-v0.21.0 archives.
 
-The current source dependencies are Rhiza v0.29.0 and `latticedb-go` v0.17.0;
-Rhiza requires Go 1.27.4. The read-only Local WAL inspection and pending
+Rhiza v0.48.6 keeps archive compression and inline archive tails opt-in and
+unsupported for Local and managed deployments; Yeoul leaves both disabled.
+v0.48.6 is for new clusters and fresh Local stores only. Start with an empty
+data directory and a new archive prefix. Do not reuse an earlier release's
+WAL, shared archive, or Local backup archive. Preserve earlier installations
+for logical export with the matching old binaries, and do not mix peer
+versions or perform a rolling upgrade.
+
+The current source dependencies are Rhiza v0.48.6 and `latticedb-go` v0.17.2;
+Rhiza requires Go 1.27.5. The read-only Local WAL inspection and pending
 recorder recovery behavior documented for Rhiza v0.23.0 remains part of the
 Local path. The
 [v0.28.0 release](https://github.com/mrchypark/rhiza/releases/tag/v0.28.0)
 upgraded the LatticeDB Go SDK and changed the Graph catalog format, and
-[v0.29.0](https://github.com/mrchypark/rhiza/releases/tag/v0.29.0) added
-multi-namespace operator support and `spec.runtimeProfileRef`. A catalog
+[v0.29.0](https://github.com/mrchypark/rhiza/releases/tag/v0.29.0) added profile
+references and multi-namespace operator support. The upstream operator-managed
+guide sets [v0.30.4](https://github.com/mrchypark/rhiza/releases/tag/v0.30.4) as
+the minimum release for those options; v0.30.4 ships distroless images,
+`go-sqlite3` v0.39.0, and a checkpoint drain fix. [v0.37.0](https://github.com/mrchypark/rhiza/releases/tag/v0.37.0)
+adds Helm and Kustomize operator installation guidance and the optional
+`managedruntime.OpenAppFromEnvironment` embedded application path. Yeoul's
+managed HA deployment uses the embedded `managedruntime.OpenFromEnvironment`
+path: the operator preserves the Yeoul command and arguments and supplies the
+managed init containers, identity, profile mount, and PodDisruptionBudget, while
+Yeoul owns its engine, record/API semantics, and HTTP lifecycle. A catalog
 written by v0.17.0 is rejected by v0.16.1, including read-only opens; rolling
 back the SDK or running mixed-version HA is unsupported. Back up and retain the
 original before upgrading stored Graph data. Rhiza v0.27.6 separately included
@@ -95,6 +112,25 @@ local-WAL compaction concurrency and recovery fixes, Darwin checkpoint clone
 fixes, and SQL result-retention barrier updates. Neither release qualifies
 Yeoul Local object-store recovery, Local emptyDir WAL compaction, or managed HA.
 This dependency update is not a data migration.
+
+The [v0.42.0 release](https://github.com/mrchypark/rhiza/releases/tag/v0.42.0)
+supports GuardOnly scaling. Apply the matching CRDs and operator RBAC before
+scaling the RhizaCluster, never its Deployment. Do not overlap scaling with
+guarded recovery. Existing clusters keep their codec settings. Managed learner paths
+and operator seal or fork of learner generations remain unsupported.
+
+The [v0.41.0 release](https://github.com/mrchypark/rhiza/releases/tag/v0.41.0)
+adds immutable managed Graph property indexes with indexed-recovery safeguards
+and refreshes Go and Rust dependencies. Yeoul's managed profile must declare
+only `YeoulRecord.key` in `Storage.local_graph_node_property_indexes` at
+genesis; changing that declaration in place is unsupported. Indexed recovery
+verifies policy and lookup before binding a replacement fork, and unsupported
+indexed whole-generation recovery is rejected before disrupting the source.
+
+The [v0.40.0 release](https://github.com/mrchypark/rhiza/releases/tag/v0.40.0)
+improves direct HA reads, receipt handling and write batching, and revalidates
+stale operator scale-out approvals. Its optional archive compression and inline
+archive tails are disabled for Yeoul; older readers cannot open those formats.
 
 Existing LatticeDB and Rhiza databases are opened by their configured or
 detected storage driver; native Ladybug databases must be migrated with a

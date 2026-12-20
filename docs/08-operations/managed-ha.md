@@ -1,59 +1,127 @@
-# Managed HA on Rhiza v0.29.0
+# Managed HA on Rhiza v0.48.6
 
-This guide deploys Yeoul through the Rhiza v1alpha2 managed reference host. It
-does not change the local single-writer `yeould` deployment in
-`deploy/kubernetes/`. The managed path uses an operator-created `RhizaCluster`,
+This guide deploys Yeoul through the Rhiza v1alpha2 managed embedded runtime.
+Yeoul runs as the workload container and opens Rhiza's managed host in-process
+with `managedruntime.OpenFromEnvironment`. The operator preserves Yeoul's image,
+command, arguments, and HTTP readiness probe while supplying the managed init
+containers, bootstrap identity, profile mount, and PodDisruptionBudget. This
+path does not use the reference-host `serve-managed-sql` model.
+
+The deployment does not change the local single-writer `yeould` deployment in
+`deploy/kubernetes/`. Managed HA uses an operator-created `RhizaCluster`,
 three voters, per-Pod `emptyDir`, and a shared object store with `before-ack`
 durability.
 
-The source contract is Rhiza tag `v0.29.0`, annotated tag object
-`246f4b0bad06fd75a6c4b186c5d352623ca29cf1`, commit
-`274ae38ef8dc1ad30401eb29dd2344a1e7d783d3`. The published operator/init image
-index resolves to:
+The source contract is Rhiza tag `v0.48.6`. Pull the matching operator/init
+image by digest for production deployments; do not substitute a digest copied
+from a different release or an unversioned `latest` tag.
 
-```text
-ghcr.io/mrchypark/rhiza-operator@sha256:96d057ce7d2d7ccfa7dc7b657453f8f39ae1e52b85860feb82f8f6cab346191a
-```
+The [v0.48.6 release](https://github.com/mrchypark/rhiza/releases/tag/v0.48.6)
+enforces generation guard on NoPVC with a flattened runtime profile (no nested
+`GuardOnly` or `EmbeddedRuntime` fields) and protects writer replicas via
+`ValidatingAdmissionPolicy` (`rhiza-protect-writer-replicas`). Apply the
+matching CRDs, operator RBAC, and replica-protection policy before scaling the
+RhizaCluster, never its Deployment. Do not overlap scaling with guarded
+recovery. The immutable managed Graph property-index declaration and
+indexed-recovery safeguards introduced in
+[v0.41.0](https://github.com/mrchypark/rhiza/releases/tag/v0.41.0) remain part
+of Yeoul's contract. Yeoul uses the declared `YeoulRecord.key` index for
+exact-key recovery reads and conditional writes. Archive compression and
+inline archive tails remain opt-in and unsupported for managed deployments,
+so this profile leaves them off.
 
-Pull the image by that digest. Do not substitute a digest copied from a
-different release or an unversioned `latest` tag.
+Rhiza v0.48.6 is for new clusters and fresh Local stores only. Start with an
+empty data directory and a new archive prefix. Do not reuse an earlier release's
+WAL, shared archive, or Local backup archive, and do not mix peer versions or
+roll an existing deployment. Preserve the earlier installation and migrate
+logically with its old binaries.
 
 ## Prerequisites
 
-- A Kubernetes cluster with the Rhiza v1alpha2 CRD and the v0.29.0 operator
+- A Kubernetes cluster with the Rhiza v1alpha2 CRD and the v0.48.6 operator
   installed (in the same namespace or watching selected namespaces).
 - The operator-created ServiceAccount `rhiza-managed-host` in that namespace.
-- A Yeoul HA image containing `/usr/local/bin/rhiza-ha-init` and the Yeoul HTTP
-  service. Every voter runs the same managed backend and replacement loop.
+- A Yeoul HA image containing `/yeould` with the embedded managed runtime and
+  health listener. The workload image does not contain
+  `/usr/local/bin/rhiza-ha-init`; the profile `InitImage` supplies the bootstrap
+  helpers.
 - A shared S3, GCS, or Azure object store that is independent of the voter
   failure domains. Use a disposable prefix for tests.
-- A dedicated namespace for one managed cluster. The upstream operator labels
-  generated Pods with the CR UID and generation, but the UID does not exist when
-  static Services and PDBs are authored.
+- A dedicated namespace for one managed cluster. The operator labels generated
+  Pods with the CR UID and generation, but the static client Service cannot
+  select the CR UID before creation.
+- Network policy that permits direct Pod-to-Pod UDP traffic on port 9000 for
+  QUIC and restricts TCP port 8081 to cluster nodes/kubelet.
 
 The three image roles are independent:
 
 | Role | Configured by | Purpose |
 | --- | --- | --- |
-| Rhiza operator | Your upstream operator installation | Runs the controller and creates the managed Deployment. |
-| Profile `InitImage` | Private runtime profile / Secret | Runs `prepare-identity` and `await-bootstrap-plan` in the generated Pods. |
-| Yeoul workload image | `images` in the base or concrete overlay | Provides `/usr/local/bin/rhiza-ha-init` and the Yeoul HTTP service in the main container. |
+| Rhiza operator | Your upstream operator installation | Reconciles the managed Deployment, bootstrap identity, profile mount, and PodDisruptionBudget. |
+| Profile `InitImage` | Private runtime profile / Secret | Supplies `rhiza-ha-init` for the two fixed operator-owned init containers, `rhiza-prepare-identity` and `rhiza-await-bootstrap-plan`. |
+| Yeoul workload image | `images` in the base or concrete overlay | Runs `/yeould` as the application container and embeds the Rhiza managed runtime, Yeoul API, and dedicated health listener. |
 
 The operator image and profile `InitImage` can use the same upstream digest by
 default, but changing one does not change the other. The checked-in manifests do
 not install the upstream operator or CRD.
 
+For v0.48.6, install the released Helm chart or the upstream Kustomize
+configuration in the dedicated namespace. Both create the namespace-scoped
+`rhiza-managed-host` ServiceAccount and operator RBAC. If shared CRDs already
+exist, use Helm `--skip-crds`; for Kustomize, inspect or exclude the rendered
+CRDs in the private overlay instead of replacing another installation's CRD
+ownership.
+
+The released Helm chart exposes only `image.repository` and `image.tag` and
+renders `repository:tag`, so it cannot pin the operator by digest. A tag-based
+Helm install is:
+
+```sh
+helm install rhiza /path/to/rhiza/deploy/helm/rhiza-operator \
+  -n yeoul-ha-example --create-namespace --skip-crds --wait \
+  --set image.repository=ghcr.io/mrchypark/rhiza-operator \
+  --set image.tag=v0.48.6
+```
+
+Omit `--skip-crds` when the chart should install missing CRDs. This pins the
+v0.48.6 tag, not its digest. The profile `InitImage` and Yeoul workload image
+must still be pinned separately.
+
+When the operator must be pinned by digest, use a private Kustomize overlay over
+the upstream `deploy/operator-managed` directory (shown for a sibling checkout
+at `../rhiza`). This override rewrites only the operator Deployment; it does not
+rewrite the profile `InitImage` or Yeoul workload image:
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../rhiza/deploy/operator-managed
+images:
+  - name: ghcr.io/mrchypark/rhiza-operator
+    newName: ghcr.io/mrchypark/rhiza-operator
+    digest: sha256:b6c668557b0085e7ee37fc4f836a4bfa4a725eaaf5b84bc2f75c5854fea00f3b
+```
+
+Render and apply that overlay with `kubectl kustomize` and `kubectl apply -k`.
+
 ## Private profile
 
+For an isolated HTTP-only Floci test endpoint, set `Storage.objstore_insecure`
+to `true` before creating the immutable Secret. Keep TLS enabled elsewhere.
+Use a Service name such as `store` to avoid injecting a conflicting
+`FLOCI_PORT` service-link variable into the emulator.
+
 Create the runtime profile outside the repository and replace every placeholder
-with the target environment's values. For the S3 shape, `objstore_endpoint` is
-`host[:port]`, not a URL. GCS and Azure profiles use their provider-specific
-fields rather than the S3 credential fields.
+with the target environment's values. Rhiza v0.48.6 runs in embedded runtime
+mode by default and no longer uses an `EmbeddedRuntime` flag. For the S3 shape,
+`objstore_endpoint` is `host[:port]`, not a URL. GCS and Azure profiles use
+their provider-specific fields rather than the S3 credential fields.
 
 ```json
 {
   "ApplicationProtocol": "rhiza-managed-request-graph-append-only/v1",
-  "InitImage": "ghcr.io/mrchypark/rhiza-operator@sha256:96d057ce7d2d7ccfa7dc7b657453f8f39ae1e52b85860feb82f8f6cab346191a",
+  "InitImage": "ghcr.io/mrchypark/rhiza-operator@sha256:b6c668557b0085e7ee37fc4f836a4bfa4a725eaaf5b84bc2f75c5854fea00f3b",
   "PeerPort": 9000,
   "EvidenceFormat": "rhiza-managed-request-graph-append-only/v1",
   "ProfileSecretName": "yeoul-runtime",
@@ -67,13 +135,23 @@ fields rather than the S3 credential fields.
     "objstore_region": "REPLACE_WITH_REGION",
     "objstore_access_key": "REPLACE_WITH_ACCESS_KEY",
     "objstore_secret_key": "REPLACE_WITH_SECRET_KEY",
-    "objstore_durability": "before-ack"
+    "objstore_durability": "before-ack",
+    "local_graph_node_property_indexes": [
+      {"label": "YeoulRecord", "property": "key"}
+    ]
   }
 }
 ```
 
+`local_graph_node_property_indexes` is mandatory for Yeoul managed Graph
+profiles. Declare exactly `YeoulRecord.key` in this order on every voter,
+restart, and GuardOnly replacement. Rhiza v0.48.6 binds the declaration list
+into the immutable profile and shared bootstrap/member digests at genesis;
+changing an installed cluster's list in place is unsupported. An omitted list
+or `[]` leaves the profile unindexed, and policy 9 rejects a non-empty list.
+
 `ProfileSecretName` must exactly match the Secret name. Mount the file as
-`runtime.json`, the key expected by the operator and managed host:
+`runtime.json`, the key expected by the operator and managed runtime:
 
 ```sh
 namespace=yeoul-ha-example
@@ -84,10 +162,11 @@ kubectl -n "$namespace" create secret generic yeoul-runtime \
   --from-file=runtime.json="$profile"
 ```
 
-Never commit the profile or its Secret. The Yeoul bearer token is
-`Storage.admin_token`; the same value authenticates `/readyz` and Yeoul HTTP
-API requests. The profile is mounted read-only at
-`/etc/rhiza/managed/runtime.json`.
+Never commit the profile or its Secret. `Storage.admin_token` is the bearer
+token for the main Yeoul API on port 8080, including the main authenticated
+`/readyz` endpoint. The kubelet readiness probe does not use this token; it
+targets the separate, non-Service health listener on port 8081. The operator
+mounts the profile read-only at `/etc/rhiza/managed/runtime.json`.
 
 ## Deploy
 
@@ -111,43 +190,158 @@ HA image digest.
 
 The resources are:
 
-- `RhizaCluster/yeoul`: graph append-only protocol, `voterCount: 3`,
-  `replicas: 3`, reconfiguration enabled through the private profile,
+- `RhizaCluster/yeoul`: graph append-only protocol, `replicas: 3` as the initial
+  voter count, reconfiguration enabled through the private profile,
   `before-ack` object-store durability, `automaticRecovery: OFF`, and
-  `deletionPolicy: Orphan`.
-- `Service/yeoul`: client traffic on port 80 to managed-host port 8080.
-- `Service/yeoul-peer`: optional headless peer discovery on port 9000. Direct
-  Pod-to-Pod connectivity is still required.
-- `PodDisruptionBudget/yeoul-voters`: keeps at least two generation-zero voters.
+  `deletionPolicy: Orphan`. Its single `yeoul` container declares:
+  - command `/yeould`;
+  - arguments `--managed --listen 0.0.0.0:8080 --health-listen 0.0.0.0:8081`;
+  - `http` TCP 8080 and `peer-quic` UDP 9000;
+  - an HTTP `readinessProbe` for `/readyz` on port 8081 with period 5s,
+    timeout 2s, success threshold 1, and failure threshold 3.
+- `Service/yeoul`: the only client Service, forwarding port 80 to container
+  port 8080.
 
-The client, peer, and PDB selectors use `rhiza.mrchypark.dev/generation: "0"`
-because the `RhizaCluster` `v1alpha2` CRD forbids `podTemplate.metadata`
-overrides. Run one managed cluster per namespace. If clusters must share a
-namespace, replace those selectors after creation with the live
-`rhiza.mrchypark.dev/cluster-uid` value.
+The base does not create a peer Service. Rhiza discovers managed Pod IPs
+directly and constructs QUIC peer endpoints on UDP port 9000, so the cluster
+network must permit direct Pod-to-Pod UDP 9000 traffic.
 
-## Runtime behavior
+The base also does not create a static PodDisruptionBudget. Rhiza v0.48.6
+creates `<deployment>-pdb` with `maxUnavailable: 1` and both
+`cluster-uid` and `generation: "0"` labels. Do not add a second static PDB.
+With `deletionPolicy: Orphan`, this generated PDB has no owner reference and
+is not removed with the `RhizaCluster`; delete it explicitly when retiring the
+cluster.
 
-- Each voter opens the managed backend and waits until `backend.Ready(ctx)`
-  succeeds (including learner catch-up on replacement Pods) before opening
-  `yeoul.Engine` and serving `/readyz` (`204`).
+The client Service selects `rhiza.mrchypark.dev/generation: "0"` because the
+CR UID does not exist when the static Service is authored. Rhiza v0.48.6
+accepts non-reserved `spec.workload.podTemplate.metadata` labels and
+annotations, but reserves the `rhiza.mrchypark.dev/` label namespace for the
+operator. Run one managed cluster per namespace so the selector cannot reach
+another cluster's Pods.
+
+For an embedded profile, the operator preserves the Yeoul container contract
+and adds the managed runtime wiring:
+
+- fixed init containers `rhiza-prepare-identity` and
+  `rhiza-await-bootstrap-plan` using the profile `InitImage`;
+- injected Pod identity variables `POD_UID`, `POD_NAME`, `POD_NAMESPACE`,
+  `RHIZA_CLUSTER_NAME`, and `RHIZA_CLUSTER_UID`;
+- the shared `/var/lib/rhiza` `emptyDir`, `/tmp`, and read-only profile mount
+  at `/etc/rhiza/managed`;
+- ServiceAccount `rhiza-managed-host`, restricted security context, and the
+  operator-owned PDB.
+
+The main Yeoul container does not invoke `rhiza-ha-init` or
+`serve-managed-sql`. It starts `/yeould --managed`, opens the Rhiza managed
+runtime in-process, and serves the Yeoul API and health listener.
+
+## Runtime ownership and listeners
+
+Rhiza owns the managed HA mechanics. The operator owns Deployment
+reconciliation, the two fixed init containers, injected identity, the profile
+mount, and the PodDisruptionBudget. Rhiza's in-process managed runtime owns
+bootstrap handoff, host startup, the replacement loop, and membership recovery.
+Yeoul owns its record and query semantics, REST API authentication, process
+signal handling, and HTTP lifecycle.
+
+- Each voter starts `/yeould --managed`, opens the managed host in-process via
+  `managedruntime.OpenFromEnvironment`, and waits for host readiness, including
+  learner catch-up on replacement Pods, before serving as ready.
 - Every Ready voter serves Yeoul HTTP directly (Multi-Active) without a separate
   application leader Lease or reverse proxy. Reads and writes operate directly
   against Rhiza `YeoulRecord` rows without Pod-local full-state mirroring, and
   concurrent mutations to the same record coordinate via per-record optimistic
-  CAS (`YeoulRecord.version` + `YeoulCommit`) on Rhiza quorum.
+  CAS (`YeoulRecord.version` + `YeoulCommit`) on Rhiza quorum. The immutable
+  profile declares the node-local `YeoulRecord.key` index used by exact-key
+  lookup and indexed recovery.
 - Three voters tolerate one voter loss for writes and linearizable reads. Two
   losses leave quorum unavailable; writes and linearizable reads fail closed.
 - A replaced Pod gets a new identity and is admitted with certified ADD-first
   repair. Pod deletion is not proof of process termination or storage
   completion.
 
+Yeoul exposes two listeners with distinct security boundaries:
+
+- **Main API listener, TCP 8080**: bound to `0.0.0.0:8080` and published by
+  `Service/yeoul` on port 80. `/v1/*` and the main `/readyz` require the
+  `Storage.admin_token` bearer token; unauthenticated requests are rejected.
+  This is the client-facing application endpoint.
+- **Health listener, TCP 8081**: bound to `0.0.0.0:8081` for the Kubernetes HTTP
+  `readinessProbe` only. It serves an unauthenticated, data-free `/readyz`
+  returning `204` when both the Yeoul application and managed host are ready
+  and `503` otherwise. It is not exposed by `Service/yeoul`, ingress, or a
+  NodePort/LoadBalancer and exposes no store details or application API. Restrict
+  port 8081 to cluster nodes/kubelet with NetworkPolicy or host firewall rules.
+
+On `SIGTERM`, Yeoul marks the application unready immediately and stops
+accepting new requests. It allows up to 5 seconds for in-flight HTTP work before
+bounded HTTP-server shutdown, then closes the Yeoul engine and Rhiza managed
+runtime. The operator sets `terminationGracePeriodSeconds: 30`, leaving bounded
+room for the 5-second drain and runtime shutdown.
+
 Per-Pod `/var/lib/rhiza` is disposable `emptyDir`, not durable authority. HA
-object data is append-only and has no online delete GC in this release. Whole-
-cluster disaster recovery, arbitrary partition fencing, and automatic generation
-recovery are not supplied by Rhiza v0.29.0. Because Rhiza v0.29.0 includes the
-`latticedb-go` `v0.17.0` Graph catalog format change introduced in `v0.28.0`,
-mixed-version HA and rolling upgrades from earlier releases are unsupported.
+object data is append-only and has no online delete GC in this release.
+Whole-cluster disaster recovery, arbitrary partition fencing, and automatic
+generation recovery are not enabled or qualified for this profile. It sets
+`automaticRecovery: "OFF"` and does not configure the separate
+[Guarded BeforeAck and Async recovery](https://github.com/mrchypark/rhiza/blob/v0.48.6/docs/guarded-before-ack-recovery.md)
+path by default.
+
+## Embedded Guarded NoPVC (opt-in)
+
+Use a fresh cluster and unused archive prefix. Rhiza v0.48.6 leaves archive
+compression and inline tails opt-in and unsupported for managed deployments;
+Yeoul keeps both off. Never mix versions, roll an existing deployment, or reuse
+old data. Preserve the original installation for logical export with its old
+binaries.
+
+Use `deploy/kubernetes/ha/overlays/guarded` instead of the base. This enables
+automatic recovery policy A. Before applying it:
+
+1. Install matching v0.48.6 CRDs (`rhizaclusters.rhiza.mrchypark.dev`), operator
+   and init image (for example via `deploy/helm/rhiza-operator`). Apply the
+   upstream guard-only RBAC scoped to this namespace, Service and service
+   accounts. Restrict direct Pod traffic to trusted peers and the operator;
+   prevent client ingress to `/recovery/probe` (the operator sends a bearer over
+   HTTP).
+2. Pin the application image in the overlay. Create an immutable Secret
+   `yeoul-client` with key `token` for `YEOUL_HTTP_TOKEN`. Use a random value
+   distinct from the operator admin token. Only this client token authenticates
+   the API and `/readyz` in guarded mode.
+3. Keep the Graph protocol, BeforeAck storage, and the `YeoulRecord.key` index
+   declaration from above. Set these flattened top-level fields in the
+   immutable runtime profile, using the exact same application image as the
+   overlay. Keep `failureGraceSeconds` at `60` or higher so Pod scheduling,
+   transient probe delays, or 1-Pod replacement do not trigger false-positive
+   DR.
+
+```json
+{
+  "WriterImage": "registry.example.invalid/yeoul@sha256:REPLACE_WITH_HA_IMAGE_DIGEST",
+  "Service": "yeoul",
+  "Policy": {"failureGraceSeconds": 60, "cooldownSeconds": 600, "maxRecoveriesPerDay": 1}
+}
+```
+
+Apply the overlay in the dedicated namespace and create the independent Service
+right after the `RhizaCluster` object exists (before waiting for initial
+rollout completion), with the actual source UID:
+
+```sh
+uid=$(kubectl -n "$NS" get rhizacluster yeoul -o jsonpath='{.metadata.uid}') || exit 1
+test -n "$uid" || exit 1
+kubectl -n "$NS" create service clusterip yeoul --tcp=80:8080 --dry-run=client -o json |
+  jq --arg uid "$uid" '.spec.selector={"rhiza.mrchypark.dev/cluster-uid":$uid,"rhiza.mrchypark.dev/generation":"0"}' |
+  kubectl -n "$NS" create -f -
+```
+
+Do not reconcile this selector back to generation zero. Rhiza owns the switch.
+Check the Service annotation `rhiza.mrchypark.dev/embedded-guard-armed` before
+assuming protection. Readiness at `/health/ready` on 8080 is status-only;
+it does not establish arming. Rhiza authenticates and signs the operator's
+nonce challenge on that same port. The base lab below does not qualify
+GuardOnly disaster recovery.
 
 ## Verification
 
@@ -158,29 +352,57 @@ Render and check the manifest contract without a cluster:
 ```
 
 An opt-in Kiri lab applies only to a pre-provisioned dedicated namespace whose
-name starts with `yeoul-ha-lab-`. The namespace must already contain the CRD,
-operator Deployment, and `rhiza-managed-host` ServiceAccount. The script creates
-the profile Secret and managed resources from placeholders, waits for three
-Ready Pods, runs `check-ready` in every voter, and removes the resources it
-created. The namespace and operator remain. Use a disposable object-store prefix
-because append-only HA data is not deleted by this cleanup.
+name starts with `yeoul-ha-lab-`. The namespace must already contain the
+v0.48.6 operator, CRD, and `rhiza-managed-host` ServiceAccount. The script
+validates the live operator and CRD contract, creates the private profile
+Secret and a temporary overlay, and checks:
+
+- the live `RhizaCluster` uses `replicas: 3` and omits `voterCount`;
+- the generated Deployment uses the exact digest-pinned Yeoul image,
+  `/yeould --managed --listen 0.0.0.0:8080 --health-listen 0.0.0.0:8081`,
+  both fixed init containers and their identity environment, managed volume
+  mounts, the profile Secret volume, and the port-8081 `/readyz` probe;
+- `Service/yeoul` is the only client Service and no static PDB exists;
+- exactly one operator-generated PDB matches the captured CR UID;
+- all three voters are Ready, their init containers exited 0, authenticated
+  `/readyz` on port 8080 returns `204`, and unauthenticated health-port
+  `/readyz` on port 8081 returns `204`;
+- an authenticated episode write through `Service/yeoul` returns `201` and
+  reads back with the written marker.
+
+The lab then deletes one voter Pod, verifies the two surviving voters retain
+quorum and preserve the marker through direct authenticated requests and a new
+write/read, waits for a replacement voter to pass learner admission, and verifies
+the replacement is Ready with both endpoints working and the original marker
+preserved. It also checks the CR repair completion reports three final voters.
+After the test, it verifies removal of the RhizaCluster, Deployment,
+ReplicaSets, Pods, operator PDB, client Service, and profile Secret. The
+namespace and operator remain. The script never prints the profile or bearer
+token. Use a disposable object-store prefix because append-only HA data is not
+deleted by this cleanup.
 
 ```sh
 YEOUL_HA_KIRI_LAB=1 \
 YEOUL_HA_KIRI_NAMESPACE=yeoul-ha-lab-manual \
+YEOUL_HA_KUBECTL_CONTEXT=kiri \
 YEOUL_HA_PROFILE=/absolute/path/to/private/runtime.json \
 YEOUL_HA_IMAGE=ghcr.io/example/yeoul@sha256:REPLACE_WITH_HA_IMAGE_DIGEST \
 ./scripts/ci/test-rhiza-managed-ha.sh
 ```
 
-After deployment, verify the CR UID, bootstrap plan, generated Deployment, and
-three ready Pods. Check that each voter's authenticated `/readyz` is `204`, then
-send an authenticated linearizable read through `Service/yeoul`. A readiness
-probe or a running operator alone is not proof of current quorum.
+For manual verification, inspect the CR UID, bootstrap plan, generated
+Deployment, and three Ready Pods. Confirm the init containers completed, that
+each voter's authenticated main `/readyz` on port 8080 is `204`, and that
+the dedicated non-Service health listener on port 8081 returns `204` without a
+token. Then send an authenticated linearizable write and read through
+`Service/yeoul`. A Kubernetes readiness probe or a running operator alone is not
+proof of current quorum.
 
 ## Upstream references
 
-- [Operator managed installation](https://github.com/mrchypark/rhiza/blob/274ae38ef8dc1ad30401eb29dd2344a1e7d783d3/deploy/operator-managed/README.md)
-- [Managed Pod/init contract](https://github.com/mrchypark/rhiza/blob/274ae38ef8dc1ad30401eb29dd2344a1e7d783d3/pkg/operator/bootstrap_members_v1alpha2.go)
-- [Managed graph profile](https://github.com/mrchypark/rhiza/blob/234602aeb1783f11f1e878a5e1a4793ff7a473d6/docs/managed-graph-ha.md)
-- [Quorum and membership](https://github.com/mrchypark/rhiza/blob/234602aeb1783f11f1e878a5e1a4793ff7a473d6/docs/quorum-membership.md)
+- [Operator managed installation](https://github.com/mrchypark/rhiza/blob/v0.48.6/deploy/operator-managed/README.md)
+- [Embedded application example](https://github.com/mrchypark/rhiza/blob/v0.48.6/deploy/operator-managed/embedded-application.example.yaml)
+- [Managed Pod/init contract](https://github.com/mrchypark/rhiza/blob/v0.48.6/pkg/operator/bootstrap_members_v1alpha2.go)
+- [Managed runtime](https://github.com/mrchypark/rhiza/blob/v0.48.6/pkg/managedruntime/runtime.go)
+- [Managed graph profile](https://github.com/mrchypark/rhiza/blob/v0.48.6/docs/managed-graph-ha.md)
+- [Quorum and membership](https://github.com/mrchypark/rhiza/blob/v0.48.6/docs/quorum-membership.md)

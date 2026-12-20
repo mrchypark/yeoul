@@ -35,13 +35,11 @@ type RecordWrite struct {
 	ExpectedVersion *uint64
 }
 
-// ManagedConfig names the operator files that bind one Pod to a managed Rhiza
-// cluster. Empty paths use the Rhiza v0.29.0 runtime defaults.
-type ManagedConfig struct {
-	ProfilePath   string
-	IdentityPath  string
-	BootstrapPath string
-	RepairPath    string
+// ManagedProfile is the application-visible portion of the operator-managed
+// Rhiza runtime profile. AdminToken must never be logged or persisted.
+type ManagedProfile struct {
+	AdminToken string
+	GuardOnly  bool
 }
 
 type Record struct {

@@ -6,16 +6,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
-	"math/rand/v2"
-	"net"
+	"io"
+	"net/http"
 	"os"
-	"strconv"
+	"slices"
+	"strings"
 	"sync"
-	"time"
 
 	engine "github.com/mrchypark/rhiza"
-	"github.com/mrchypark/rhiza/pkg/managedbootstrap"
+	"github.com/mrchypark/rhiza/pkg/managedruntime"
 	"github.com/mrchypark/rhiza/pkg/managedsql"
 	"github.com/mrchypark/rhiza/pkg/operator"
 )
@@ -32,89 +31,81 @@ type managedSQLHost interface {
 	Close() error
 }
 
+type managedRuntime interface {
+	Host() *managedsql.Host
+	Close() error
+}
+
 type managedBackend struct {
 	host      managedSQLHost
-	cleanup   func() error
-	cancel    context.CancelFunc
-	loopDone  chan struct{}
+	runtime   managedRuntime
 	closeOnce sync.Once
 	closeErr  error
 }
 
-// OpenManaged opens the operator-managed Rhiza runtime and starts its replica
-// replacement loop. Close owns both the host and the LoadConfig cleanup.
-func OpenManaged(ctx context.Context, cfg ManagedConfig) (Backend, error) {
-	profilePath := cfg.ProfilePath
-	if profilePath == "" {
-		profilePath = operator.V1Alpha2ManagedRuntimeProfilePath
-	}
-	identityPath := cfg.IdentityPath
-	if identityPath == "" {
-		identityPath = operator.V1Alpha2BootstrapIdentityPath
-	}
-	bootstrapPath := cfg.BootstrapPath
-	if bootstrapPath == "" {
-		bootstrapPath = operator.V1Alpha2BootstrapHandoffPath
-	}
-	repairPath := cfg.RepairPath
-	if repairPath == "" {
-		repairPath = managedbootstrap.RepairHandoffPath
-	}
-
-	file, err := os.Open(profilePath)
+// ReadManagedProfile validates the operator-managed Rhiza profile and returns
+// the application-facing settings needed by yeould.
+func ReadManagedProfile() (ManagedProfile, error) {
+	file, err := os.Open(operator.V1Alpha2ManagedRuntimeProfilePath)
 	if err != nil {
-		return nil, errors.New("managed Rhiza profile unavailable")
+		return ManagedProfile{}, errors.New("managed Rhiza profile unavailable")
 	}
-	profile, decodeErr := operator.DecodeV1Alpha2RuntimeProfile(file)
+	profile, decodeErr := decodeManagedProfile(file)
 	closeErr := file.Close()
 	if err := errors.Join(decodeErr, closeErr); err != nil {
-		return nil, errors.New("invalid managed Rhiza profile")
+		return ManagedProfile{}, err
+	}
+	return profile, nil
+}
+
+func decodeManagedProfile(r io.Reader) (ManagedProfile, error) {
+	profile, err := operator.DecodeV1Alpha2RuntimeProfile(r)
+	if err != nil {
+		return ManagedProfile{}, errors.New("invalid managed Rhiza profile")
 	}
 	if profile.ApplicationProtocol != managedGraphProtocol || profile.EvidenceFormat != managedGraphProtocol {
-		return nil, errors.New("managed Rhiza profile requires the graph append-only protocol")
+		return ManagedProfile{}, errors.New("managed Rhiza profile requires the graph append-only protocol")
 	}
+	if strings.TrimSpace(profile.Storage.AdminToken) == "" {
+		return ManagedProfile{}, errors.New("managed Rhiza profile admin token required")
+	}
+	if !slices.Equal(profile.Storage.LocalGraphNodePropertyIndexes, yeoulGraphNodePropertyIndexes()) {
+		return ManagedProfile{}, errors.New("managed Rhiza profile requires the exact YeoulRecord.key property index profile")
+	}
+	guardOnly := profile.HasGuardProfile()
+	if guardOnly && profile.Policy.FailureGraceSeconds < 60 {
+		return ManagedProfile{}, errors.New("managed Rhiza guard profile requires failureGraceSeconds >= 60")
+	}
+	return ManagedProfile{AdminToken: profile.Storage.AdminToken, GuardOnly: guardOnly}, nil
+}
 
-	ref := operator.V1Alpha2ClusterRef{
-		Name:      os.Getenv("RHIZA_CLUSTER_NAME"),
-		Namespace: os.Getenv("POD_NAMESPACE"),
-		UID:       os.Getenv("RHIZA_CLUSTER_UID"),
+func (b *managedBackend) WithGuardProbe(next http.Handler) http.Handler {
+	if b == nil || b.runtime == nil || b.runtime.Host() == nil {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "managed guard probe unavailable", http.StatusServiceUnavailable)
+		})
 	}
-	podName, podUID := os.Getenv("POD_NAME"), os.Getenv("POD_UID")
-	if ref.Name == "" || ref.Namespace == "" || ref.UID == "" || podName == "" || podUID == "" {
-		return nil, errors.New("managed Rhiza execution identity required")
-	}
-	kube, err := operator.NewInCluster(ref.Namespace)
-	if err != nil {
-		return nil, fmt.Errorf("managed Rhiza Kubernetes client unavailable: %w", err)
-	}
+	return managedruntime.GuardProbeHandler(next, b.runtime.Host().GuardProbe)
+}
 
-	hostCfg, cleanup, err := managedbootstrap.LoadConfig(ctx, managedbootstrap.ConfigRequest{
-		Kube: kube, Ref: ref, PodName: podName, PodUID: podUID,
-		IdentityPath: identityPath, BootstrapPath: bootstrapPath, RepairPath: repairPath,
-		Profile: profile,
-	})
-	if cleanup == nil {
-		cleanup = func() error { return nil }
+// OpenManaged opens the operator-managed Rhiza runtime. Bootstrap, identity,
+// membership, replacement, and shutdown remain owned by managedruntime.
+func OpenManaged(ctx context.Context) (Backend, error) {
+	if _, err := ReadManagedProfile(); err != nil {
+		return nil, err
 	}
+	rt, err := managedruntime.OpenFromEnvironment(ctx)
 	if err != nil {
-		return nil, errors.Join(err, cleanup())
+		return nil, err
 	}
-	host, err := managedsql.Open(ctx, hostCfg)
-	if err != nil {
-		var hostCloseErr error
-		if host != nil {
-			hostCloseErr = host.Close()
+	if rt == nil || rt.Host() == nil {
+		var closeErr error
+		if rt != nil {
+			closeErr = rt.Close()
 		}
-		return nil, errors.Join(err, hostCloseErr, cleanup())
+		return nil, errors.Join(errors.New("managed Rhiza runtime host unavailable"), closeErr)
 	}
-
-	loopCtx, cancel := context.WithCancel(ctx)
-	backend := &managedBackend{host: host, cleanup: cleanup, cancel: cancel, loopDone: make(chan struct{})}
-	go func() {
-		defer close(backend.loopDone)
-		runManagedReplacementLoop(loopCtx, host, hostCfg)
-	}()
-	return backend, nil
+	return &managedBackend{host: rt.Host(), runtime: rt}, nil
 }
 
 func (b *managedBackend) GetRecord(ctx context.Context, kind, id string) (Record, bool, error) {
@@ -289,20 +280,11 @@ func (b *managedBackend) Close() error {
 		return nil
 	}
 	b.closeOnce.Do(func() {
-		if b.cancel != nil {
-			b.cancel()
+		if b.runtime != nil {
+			b.closeErr = b.runtime.Close()
+		} else if b.host != nil {
+			b.closeErr = b.host.Close()
 		}
-		if b.loopDone != nil {
-			<-b.loopDone
-		}
-		var hostErr, cleanupErr error
-		if b.host != nil {
-			hostErr = b.host.Close()
-		}
-		if b.cleanup != nil {
-			cleanupErr = b.cleanup()
-		}
-		b.closeErr = errors.Join(hostErr, cleanupErr)
 	})
 	return b.closeErr
 }
@@ -347,88 +329,6 @@ func (b *managedBackend) readCommit(ctx context.Context, requestID string) (bool
 		return false, fmt.Errorf("Rhiza managed commit query failed: %s", result.Error)
 	}
 	return len(result.Rows) > 0, nil
-}
-
-func runManagedReplacementLoop(ctx context.Context, host *managedsql.Host, cfg managedsql.Config) {
-	last := ""
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-		attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
-		stage, err := reconcileManagedReplacement(attempt, host, cfg)
-		cancel()
-		outcome := stage + ":ok"
-		if err != nil {
-			outcome = fmt.Sprintf("%s:%T", stage, err)
-		}
-		if outcome != last && ctx.Err() == nil {
-			log.Printf("managed Rhiza replacement %s", outcome)
-			last = outcome
-		}
-		wait := 2*time.Second + time.Duration(rand.IntN(1000))*time.Millisecond
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-	}
-}
-
-func reconcileManagedReplacement(ctx context.Context, host *managedsql.Host, cfg managedsql.Config) (string, error) {
-	stage, err := host.ReconcileExternalReplicas(ctx)
-	if err != nil || (stage != "disabled" && stage != "idle" && stage != "ordinary-repair") {
-		return stage, err
-	}
-	admission, err := operator.LoadV1Alpha2Admission(ctx, cfg.Store, cfg.Ref)
-	if err != nil {
-		return "authority", err
-	}
-	if repair, ok := admission.Repair(); ok && repair.State == "Closed" {
-		plan, err := host.PlanVoterReplacement(ctx, operator.V1Alpha2RepairPodRequest{}, nil)
-		if err != nil {
-			return "closed-candidate-blocked", err
-		}
-		if plan == nil {
-			return "idle", nil
-		}
-		stage := "closed-remove"
-		if repair.PreparedHandoff != nil {
-			stage = "closed-learner-add"
-		}
-		return stage, host.ReplaceVoter(ctx, *plan)
-	}
-	_, port, err := net.SplitHostPort(cfg.Runtime.PeerAddr)
-	if err != nil {
-		return "discovery", err
-	}
-	peerPort, err := strconv.Atoi(port)
-	if err != nil {
-		return "discovery", err
-	}
-	pods, err := operator.ObserveV1Alpha2ManagedPods(ctx, cfg.Store, cfg.Ref, peerPort)
-	if err != nil {
-		return "discovery", err
-	}
-	present := make([]engine.NodeID, 0, len(pods))
-	for _, pod := range pods {
-		present = append(present, pod.Member.NodeID)
-	}
-	for _, pod := range pods {
-		if !pod.Candidate {
-			continue
-		}
-		plan, err := host.PlanVoterReplacement(ctx, pod.Member, present)
-		if err != nil {
-			return "plan", err
-		}
-		if plan != nil {
-			return "replace", host.ReplaceVoter(ctx, *plan)
-		}
-	}
-	return "idle", nil
 }
 
 var _ Backend = (*managedBackend)(nil)

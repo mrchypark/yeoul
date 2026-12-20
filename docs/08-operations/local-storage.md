@@ -74,7 +74,10 @@ projections and metadata. A larger mutation is rejected without splitting or
 partial application; episode payloads can hit the cap earlier because their
 search projection duplicates text.
 Rhiza maintains the public node-local `YeoulRecord.key` property index used by
-record upserts and exact-key recovery reads. One public graph-stream event
+record upserts and exact-key recovery reads. Local Rhiza selects it through
+`LocalGraphNodePropertyIndexes`; managed Graph profiles must declare the same
+entry in immutable `Storage.local_graph_node_property_indexes` at genesis.
+One public graph-stream event
 containing the changed keys is committed atomically with each record delta;
 recovery replays that catalog in 64-event pages and fetches records through
 parameterized indexed key lookups. The Yeoul catalog is canonical recovery
@@ -147,14 +150,29 @@ paths do not need renaming.
 
 ### Current source dependencies
 
-The current source dependencies are Rhiza v0.29.0 and `latticedb-go` v0.17.0;
-Rhiza requires Go 1.27.4. The read-only Local WAL inspection and pending
+Rhiza v0.48.6 keeps archive compression and inline archive tails opt-in and
+unsupported for Local and managed deployments; Yeoul leaves both disabled.
+v0.48.6 is for new clusters and fresh Local stores only. Start with an empty
+data directory and a new archive prefix. Do not reuse an earlier release's
+WAL, shared archive, or Local backup archive. Preserve earlier installations
+for logical export with the matching old binaries, and do not mix peer
+versions or perform a rolling upgrade.
+
+The current source dependencies are Rhiza v0.48.6 and `latticedb-go` v0.17.2;
+Rhiza requires Go 1.27.5. The read-only Local WAL inspection and pending
 recorder recovery behavior documented for Rhiza v0.23.0 remains part of the
 Local path. The
 [v0.28.0 release](https://github.com/mrchypark/rhiza/releases/tag/v0.28.0)
 upgraded the LatticeDB Go SDK and changed the Graph catalog format, and
-[v0.29.0](https://github.com/mrchypark/rhiza/releases/tag/v0.29.0) added
-multi-namespace operator support and `spec.runtimeProfileRef`. A catalog
+[v0.29.0](https://github.com/mrchypark/rhiza/releases/tag/v0.29.0) added profile
+references and multi-namespace operator support. The upstream operator-managed
+guide sets [v0.30.4](https://github.com/mrchypark/rhiza/releases/tag/v0.30.4) as
+the minimum release for those options; v0.30.4 ships distroless images,
+`go-sqlite3` v0.39.0, and a checkpoint drain fix. [v0.37.0](https://github.com/mrchypark/rhiza/releases/tag/v0.37.0)
+adds Helm and Kustomize operator installation guidance and the optional
+`managedruntime.OpenAppFromEnvironment` embedded application path. Yeoul's
+managed HA deployment uses that embedded managed path; the local single-writer
+Rhiza path remains direct Rhiza without an operator-managed host. A catalog
 written by v0.17.0 is rejected by v0.16.1, including read-only opens; rolling
 back the SDK or running mixed-version HA is unsupported. Back up and retain the
 original before upgrading stored Graph data. Do not use this dependency update
@@ -165,8 +183,26 @@ fixes, and SQL result-retention barrier updates. Neither release establishes
 Yeoul Local object-store recovery, Local emptyDir WAL compaction, or managed HA
 qualification.
 
+The [v0.42.0 release](https://github.com/mrchypark/rhiza/releases/tag/v0.42.0)
+supports GuardOnly scaling. Apply the matching CRDs and operator RBAC before
+scaling the RhizaCluster, never its Deployment. Do not overlap scaling with
+guarded recovery. Existing clusters keep their codec settings. Managed learner paths
+and operator seal or fork of learner generations remain unsupported.
+
+The [v0.41.0 release](https://github.com/mrchypark/rhiza/releases/tag/v0.41.0)
+adds immutable managed Graph property indexes with indexed-recovery safeguards
+and refreshes Go and Rust dependencies. Yeoul declares only
+`YeoulRecord.key`. Indexed recovery verifies policy and lookup before binding a
+replacement fork; unsupported indexed whole-generation recovery is rejected
+before disrupting the source.
+
+The [v0.40.0 release](https://github.com/mrchypark/rhiza/releases/tag/v0.40.0)
+improves direct HA reads, receipt handling and write batching, and revalidates
+stale operator scale-out approvals. Its optional archive compression and inline
+archive tails are disabled for Yeoul; older readers cannot open those formats.
+
 The following provider-run evidence is historical and applies to the Rhiza
-v0.21.1/v0.21.2 baseline, not v0.28.0. Rhiza local backup uses `BeforeAck`: a
+v0.21.1/v0.21.2 baseline, not v0.48.6. Rhiza local backup uses `BeforeAck`: a
 successful write acknowledgement means the corresponding archive durability
 work completed before the acknowledgement was returned. This is not a claim of
 provider parity or a guarantee against

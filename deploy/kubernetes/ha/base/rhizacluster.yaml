@@ -8,7 +8,6 @@ spec:
   applicationProtocol: rhiza-managed-request-graph-append-only/v1
   runtimeProfileRef:
     name: yeoul-runtime
-  voterCount: 3
   replicas: 3
   automaticRecovery: "OFF"
   deletionPolicy: Orphan
@@ -19,3 +18,26 @@ spec:
         containers:
           - name: yeoul
             image: yeoul-ha
+            command:
+              - /yeould
+            args:
+              - --managed
+              - --listen
+              - 0.0.0.0:8080
+              - --health-listen
+              - 0.0.0.0:8081
+            ports:
+              - name: http
+                containerPort: 8080
+                protocol: TCP
+              - name: peer-quic
+                containerPort: 9000
+                protocol: UDP
+            readinessProbe:
+              httpGet:
+                path: /readyz
+                port: 8081
+              periodSeconds: 5
+              timeoutSeconds: 2
+              successThreshold: 1
+              failureThreshold: 3

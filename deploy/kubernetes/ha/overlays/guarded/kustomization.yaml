@@ -1,0 +1,32 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - name: yeoul-ha
+    newName: registry.example.invalid/yeoul
+    digest: sha256:REPLACE_WITH_HA_IMAGE_DIGEST
+patches:
+  # Create the independent Service once the source UID is known.
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: yeoul
+  - target:
+      kind: RhizaCluster
+      name: yeoul
+    patch: |-
+      - op: replace
+        path: /spec/automaticRecovery
+        value: "A"
+      - op: replace
+        path: /spec/workload/podTemplate/spec/containers/0/readinessProbe/httpGet
+        value: {path: /health/ready, port: 8080}
+      - op: add
+        path: /spec/workload/podTemplate/spec/containers/0/env
+        value:
+          - name: YEOUL_HTTP_TOKEN
+            valueFrom:
+              secretKeyRef: {name: yeoul-client, key: token}
