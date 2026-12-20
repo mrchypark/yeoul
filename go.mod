@@ -10,7 +10,7 @@ require (
 	github.com/goccy/go-json v0.12.0
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/mrchypark/latticedb-go v0.17.2
-	github.com/mrchypark/rhiza v0.48.6
+	github.com/mrchypark/rhiza v0.48.7
 	golang.org/x/sys v0.51.0
 	google.golang.org/api v0.319.0
 	gopkg.in/yaml.v3 v3.0.1
