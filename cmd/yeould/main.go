@@ -161,7 +161,7 @@ func optionFlagSet(opts *options, output io.Writer) *flag.FlagSet {
 		fmt.Fprintln(output, "       yeould --db PATH --rhiza-backup-config PATH --restore-if-missing --restore-only")
 		fmt.Fprintln(output, "       yeould --check-config [--rhiza-backup-config PATH] [--restore-if-missing]")
 		fmt.Fprintln(output, "       yeould --managed --listen 0.0.0.0:8080 --health-listen 0.0.0.0:8081")
-		fmt.Fprintln(output, "YEOUL_HTTP_TOKEN is required for non-loopback listeners and enables auth on loopback.")
+		fmt.Fprintln(output, "YEOUL_HTTP_TOKEN is required for non-loopback listeners, enables auth on loopback, and must differ from Storage.admin_token in guarded --managed mode.")
 		fmt.Fprintln(output, "Options:")
 		flags.PrintDefaults()
 	}

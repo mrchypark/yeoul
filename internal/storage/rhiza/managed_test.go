@@ -411,7 +411,7 @@ func TestManagedBackendCloseWithHostOnlyIsSafe(t *testing.T) {
 func TestDecodeManagedProfileValidatesProtocolAndToken(t *testing.T) {
 	const valid = `{
   "ApplicationProtocol":"rhiza-managed-request-graph-append-only/v1",
-  "InitImage":"ghcr.io/mrchypark/rhiza-operator:v0.47.0",
+  "InitImage":"ghcr.io/mrchypark/rhiza-operator:v0.48.6",
   "PeerPort":9000,
   "EvidenceFormat":"rhiza-managed-request-graph-append-only/v1",
   "ProfileSecretName":"yeoul-runtime",
@@ -437,7 +437,7 @@ func TestDecodeManagedProfileValidatesProtocolAndToken(t *testing.T) {
 		t.Fatal("ordinary managed profile was marked GuardOnly")
 	}
 
-	wrongProtocol := strings.Replace(valid, "rhiza-managed-request-graph-append-only/v1", "rhiza-managed-request-append-only/v1", 2)
+	wrongProtocol := strings.Replace(valid, "rhiza-managed-request-graph-append-only/v1", "rhiza-managed-request-sql/v1", 2)
 	if _, err := decodeManagedProfile(bytes.NewBufferString(wrongProtocol)); err == nil {
 		t.Fatal("graph protocol mismatch was accepted")
 	}
@@ -481,7 +481,7 @@ func managedGuardOnlyProfileJSON() string {
   "ProfileSecretName":"yeoul-runtime",
   "WriterImage":"ghcr.io/mrchypark/yeoul@sha256:%s",
   "Service":"yeoul",
-  "Policy":{"failureGraceSeconds":30,"cooldownSeconds":60,"maxRecoveriesPerDay":1},
+  "Policy":{"failureGraceSeconds":60,"cooldownSeconds":60,"maxRecoveriesPerDay":1},
   "Storage":{
     "admin_token":"private-admin",
     "objstore_provider":"s3",
@@ -507,6 +507,7 @@ func TestDecodeManagedProfileGuardOnly(t *testing.T) {
 
 	invalid := map[string]string{
 		"mismatched durability": strings.Replace(valid, `"objstore_durability":"before-ack"`, `"objstore_durability":"async"`, 1),
+		"low failure grace seconds": strings.Replace(valid, `"failureGraceSeconds":60`, `"failureGraceSeconds":12`, 1),
 		"unpinned writer image": strings.Replace(valid,
 			"ghcr.io/mrchypark/yeoul@sha256:"+strings.Repeat("2", 64),
 			"ghcr.io/mrchypark/yeoul:latest", 1),

@@ -150,15 +150,15 @@ paths do not need renaming.
 
 ### Current source dependencies
 
-Rhiza v0.42.0 keeps archive compression and inline archive tails opt-in and
+Rhiza v0.48.6 keeps archive compression and inline archive tails opt-in and
 unsupported for Local and managed deployments; Yeoul leaves both disabled.
-v0.42.0 is for new clusters and fresh Local stores only. Start with an empty
+v0.48.6 is for new clusters and fresh Local stores only. Start with an empty
 data directory and a new archive prefix. Do not reuse an earlier release's
 WAL, shared archive, or Local backup archive. Preserve earlier installations
 for logical export with the matching old binaries, and do not mix peer
 versions or perform a rolling upgrade.
 
-The current source dependencies are Rhiza v0.42.0 and `latticedb-go` v0.17.0;
+The current source dependencies are Rhiza v0.48.6 and `latticedb-go` v0.17.2;
 Rhiza requires Go 1.27.5. The read-only Local WAL inspection and pending
 recorder recovery behavior documented for Rhiza v0.23.0 remains part of the
 Local path. The
@@ -202,7 +202,7 @@ stale operator scale-out approvals. Its optional archive compression and inline
 archive tails are disabled for Yeoul; older readers cannot open those formats.
 
 The following provider-run evidence is historical and applies to the Rhiza
-v0.21.1/v0.21.2 baseline, not v0.42.0. Rhiza local backup uses `BeforeAck`: a
+v0.21.1/v0.21.2 baseline, not v0.48.6. Rhiza local backup uses `BeforeAck`: a
 successful write acknowledgement means the corresponding archive durability
 work completed before the acknowledgement was returned. This is not a claim of
 provider parity or a guarantee against

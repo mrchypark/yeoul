@@ -51,7 +51,7 @@ func runManagedWith(ctx context.Context, opts options, openers managedOpeners) e
 	token := profile.AdminToken
 	if profile.GuardOnly {
 		token = os.Getenv("YEOUL_HTTP_TOKEN")
-		if strings.TrimSpace(token) == "" || strings.TrimSpace(token) != token || token == profile.AdminToken {
+		if strings.TrimSpace(token) == "" || strings.TrimSpace(token) != token || tokensEqual(token, profile.AdminToken) {
 			return errors.New("GuardOnly requires a distinct YEOUL_HTTP_TOKEN")
 		}
 	}
@@ -96,11 +96,11 @@ type managedRuntime struct {
 	token      string
 	engine     yeoul.Engine
 	newHandler func(yeoul.Engine) http.Handler
+	guarded    bool
 
 	mu       sync.RWMutex
 	active   bool
 	stopping bool
-	guarded  bool
 	handler  http.Handler
 
 	closeOnce sync.Once
@@ -262,6 +262,12 @@ func (r *managedRuntime) serveHealthReady(w http.ResponseWriter, req *http.Reque
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func tokensEqual(a, b string) bool {
+	aHash := sha256.Sum256([]byte(a))
+	bHash := sha256.Sum256([]byte(b))
+	return subtle.ConstantTimeCompare(aHash[:], bHash[:]) == 1
+}
+
 func bearerAuthorized(req *http.Request, token string) bool {
 	if token == "" {
 		return false
@@ -271,9 +277,7 @@ func bearerAuthorized(req *http.Request, token string) bool {
 		return false
 	}
 	provided := strings.TrimLeft(parts[1], " ")
-	providedHash := sha256.Sum256([]byte(provided))
-	tokenHash := sha256.Sum256([]byte(token))
-	return subtle.ConstantTimeCompare(providedHash[:], tokenHash[:]) == 1
+	return tokensEqual(provided, token)
 }
 
 var gracefulDrainDelay = 5 * time.Second
@@ -344,13 +348,17 @@ func serveManaged(ctx context.Context, runtime *managedRuntime, apiListener, hea
 		shutdownErr = errors.Join(shutdownErr, err)
 	}
 
-	for completed < 2 {
-		select {
-		case outcome := <-outcomes:
-			takeOutcome(outcome)
-		case <-time.After(10 * time.Second):
-			shutdownErr = errors.Join(shutdownErr, errors.New("HTTP servers did not stop"))
-			completed = 2
+	if completed < 2 {
+		drainTimer := time.NewTimer(2 * time.Second)
+		defer drainTimer.Stop()
+		for completed < 2 {
+			select {
+			case outcome := <-outcomes:
+				takeOutcome(outcome)
+			case <-drainTimer.C:
+				shutdownErr = errors.Join(shutdownErr, errors.New("HTTP servers did not stop"))
+				completed = 2
+			}
 		}
 	}
 	return errors.Join(serveErr, shutdownErr, runtime.close())

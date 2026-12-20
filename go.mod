@@ -3,13 +3,13 @@ module github.com/mrchypark/yeoul
 go 1.27.5
 
 require (
-	cloud.google.com/go/storage v1.71.1
+	cloud.google.com/go/storage v1.72.0
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.1
 	github.com/Azure/azure-sdk-for-go/sdk/storage/azblob v1.8.4
-	github.com/danielgtaylor/huma/v2 v2.39.1
+	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/goccy/go-json v0.12.0
 	github.com/minio/minio-go/v7 v7.4.1
-	github.com/mrchypark/latticedb-go v0.17.0
+	github.com/mrchypark/latticedb-go v0.17.2
 	github.com/mrchypark/rhiza v0.48.6
 	golang.org/x/sys v0.51.0
 	google.golang.org/api v0.319.0

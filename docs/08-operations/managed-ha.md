@@ -38,7 +38,7 @@ logically with its old binaries.
 
 ## Prerequisites
 
-- A Kubernetes cluster with the Rhiza v1alpha2 CRD and the v0.42.0 operator
+- A Kubernetes cluster with the Rhiza v1alpha2 CRD and the v0.48.6 operator
   installed (in the same namespace or watching selected namespaces).
 - The operator-created ServiceAccount `rhiza-managed-host` in that namespace.
 - A Yeoul HA image containing `/yeould` with the embedded managed runtime and
@@ -65,7 +65,7 @@ The operator image and profile `InitImage` can use the same upstream digest by
 default, but changing one does not change the other. The checked-in manifests do
 not install the upstream operator or CRD.
 
-For v0.42.0, install the released Helm chart or the upstream Kustomize
+For v0.48.6, install the released Helm chart or the upstream Kustomize
 configuration in the dedicated namespace. Both create the namespace-scoped
 `rhiza-managed-host` ServiceAccount and operator RBAC. If shared CRDs already
 exist, use Helm `--skip-crds`; for Kustomize, inspect or exclude the rendered
@@ -80,11 +80,11 @@ Helm install is:
 helm install rhiza /path/to/rhiza/deploy/helm/rhiza-operator \
   -n yeoul-ha-example --create-namespace --skip-crds --wait \
   --set image.repository=ghcr.io/mrchypark/rhiza-operator \
-  --set image.tag=v0.42.0
+  --set image.tag=v0.48.6
 ```
 
 Omit `--skip-crds` when the chart should install missing CRDs. This pins the
-v0.42.0 tag, not its digest. The profile `InitImage` and Yeoul workload image
+v0.48.6 tag, not its digest. The profile `InitImage` and Yeoul workload image
 must still be pinned separately.
 
 When the operator must be pinned by digest, use a private Kustomize overlay over
@@ -100,7 +100,7 @@ resources:
 images:
   - name: ghcr.io/mrchypark/rhiza-operator
     newName: ghcr.io/mrchypark/rhiza-operator
-    digest: sha256:9bd976284b827b1f0936fd530de37df9c6df350e21dfbbe6664705e2ff1a5888
+    digest: sha256:b6c668557b0085e7ee37fc4f836a4bfa4a725eaaf5b84bc2f75c5854fea00f3b
 ```
 
 Render and apply that overlay with `kubectl kustomize` and `kubectl apply -k`.
@@ -121,7 +121,7 @@ their provider-specific fields rather than the S3 credential fields.
 ```json
 {
   "ApplicationProtocol": "rhiza-managed-request-graph-append-only/v1",
-  "InitImage": "ghcr.io/mrchypark/rhiza-operator@sha256:REPLACE_WITH_V0486_OPERATOR_DIGEST",
+  "InitImage": "ghcr.io/mrchypark/rhiza-operator@sha256:b6c668557b0085e7ee37fc4f836a4bfa4a725eaaf5b84bc2f75c5854fea00f3b",
   "PeerPort": 9000,
   "EvidenceFormat": "rhiza-managed-request-graph-append-only/v1",
   "ProfileSecretName": "yeoul-runtime",
@@ -145,7 +145,7 @@ their provider-specific fields rather than the S3 credential fields.
 
 `local_graph_node_property_indexes` is mandatory for Yeoul managed Graph
 profiles. Declare exactly `YeoulRecord.key` in this order on every voter,
-restart, and GuardOnly replacement. Rhiza v0.42.0 binds the declaration list
+restart, and GuardOnly replacement. Rhiza v0.48.6 binds the declaration list
 into the immutable profile and shared bootstrap/member digests at genesis;
 changing an installed cluster's list in place is unsupported. An omitted list
 or `[]` leaves the profile unindexed, and policy 9 rejects a non-empty list.
@@ -206,7 +206,7 @@ The base does not create a peer Service. Rhiza discovers managed Pod IPs
 directly and constructs QUIC peer endpoints on UDP port 9000, so the cluster
 network must permit direct Pod-to-Pod UDP 9000 traffic.
 
-The base also does not create a static PodDisruptionBudget. Rhiza v0.42.0
+The base also does not create a static PodDisruptionBudget. Rhiza v0.48.6
 creates `<deployment>-pdb` with `maxUnavailable: 1` and both
 `cluster-uid` and `generation: "0"` labels. Do not add a second static PDB.
 With `deletionPolicy: Orphan`, this generated PDB has no owner reference and
@@ -214,7 +214,7 @@ is not removed with the `RhizaCluster`; delete it explicitly when retiring the
 cluster.
 
 The client Service selects `rhiza.mrchypark.dev/generation: "0"` because the
-CR UID does not exist when the static Service is authored. Rhiza v0.42.0
+CR UID does not exist when the static Service is authored. Rhiza v0.48.6
 accepts non-reserved `spec.workload.podTemplate.metadata` labels and
 annotations, but reserves the `rhiza.mrchypark.dev/` label namespace for the
 operator. Run one managed cluster per namespace so the selector cannot reach
@@ -285,7 +285,7 @@ object data is append-only and has no online delete GC in this release.
 Whole-cluster disaster recovery, arbitrary partition fencing, and automatic
 generation recovery are not enabled or qualified for this profile. It sets
 `automaticRecovery: "OFF"` and does not configure the separate
-[Guarded BeforeAck and Async recovery](https://github.com/mrchypark/rhiza/blob/5f7988d9065f1259b813b2d5fa01375c7d70bf54/docs/guarded-before-ack-recovery.md)
+[Guarded BeforeAck and Async recovery](https://github.com/mrchypark/rhiza/blob/v0.48.6/docs/guarded-before-ack-recovery.md)
 path by default.
 
 ## Embedded Guarded NoPVC (opt-in)
@@ -331,7 +331,7 @@ rollout completion), with the actual source UID:
 ```sh
 uid=$(kubectl -n "$NS" get rhizacluster yeoul -o jsonpath='{.metadata.uid}') || exit 1
 test -n "$uid" || exit 1
-kubectl -n "$NS" create service clusterip yeoul --tcp=8080:8080 --dry-run=client -o json |
+kubectl -n "$NS" create service clusterip yeoul --tcp=80:8080 --dry-run=client -o json |
   jq --arg uid "$uid" '.spec.selector={"rhiza.mrchypark.dev/cluster-uid":$uid,"rhiza.mrchypark.dev/generation":"0"}' |
   kubectl -n "$NS" create -f -
 ```
@@ -353,7 +353,7 @@ Render and check the manifest contract without a cluster:
 
 An opt-in Kiri lab applies only to a pre-provisioned dedicated namespace whose
 name starts with `yeoul-ha-lab-`. The namespace must already contain the
-v0.42.0 operator, CRD, and `rhiza-managed-host` ServiceAccount. The script
+v0.48.6 operator, CRD, and `rhiza-managed-host` ServiceAccount. The script
 validates the live operator and CRD contract, creates the private profile
 Secret and a temporary overlay, and checks:
 
@@ -400,9 +400,9 @@ proof of current quorum.
 
 ## Upstream references
 
-- [Operator managed installation](https://github.com/mrchypark/rhiza/blob/5f7988d9065f1259b813b2d5fa01375c7d70bf54/deploy/operator-managed/README.md)
-- [Embedded application example](https://github.com/mrchypark/rhiza/blob/5f7988d9065f1259b813b2d5fa01375c7d70bf54/deploy/operator-managed/embedded-application.example.yaml)
-- [Managed Pod/init contract](https://github.com/mrchypark/rhiza/blob/5f7988d9065f1259b813b2d5fa01375c7d70bf54/pkg/operator/bootstrap_members_v1alpha2.go)
-- [Managed runtime](https://github.com/mrchypark/rhiza/blob/5f7988d9065f1259b813b2d5fa01375c7d70bf54/pkg/managedruntime/runtime.go)
-- [Managed graph profile](https://github.com/mrchypark/rhiza/blob/5f7988d9065f1259b813b2d5fa01375c7d70bf54/docs/managed-graph-ha.md)
-- [Quorum and membership](https://github.com/mrchypark/rhiza/blob/5f7988d9065f1259b813b2d5fa01375c7d70bf54/docs/quorum-membership.md)
+- [Operator managed installation](https://github.com/mrchypark/rhiza/blob/v0.48.6/deploy/operator-managed/README.md)
+- [Embedded application example](https://github.com/mrchypark/rhiza/blob/v0.48.6/deploy/operator-managed/embedded-application.example.yaml)
+- [Managed Pod/init contract](https://github.com/mrchypark/rhiza/blob/v0.48.6/pkg/operator/bootstrap_members_v1alpha2.go)
+- [Managed runtime](https://github.com/mrchypark/rhiza/blob/v0.48.6/pkg/managedruntime/runtime.go)
+- [Managed graph profile](https://github.com/mrchypark/rhiza/blob/v0.48.6/docs/managed-graph-ha.md)
+- [Quorum and membership](https://github.com/mrchypark/rhiza/blob/v0.48.6/docs/quorum-membership.md)

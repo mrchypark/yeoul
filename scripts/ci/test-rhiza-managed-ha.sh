@@ -144,7 +144,7 @@ if [ "${YEOUL_HA_KIRI_LAB:-0}" = "1" ]; then
 
 	rhiza_operator_repository=ghcr.io/mrchypark/rhiza-operator
 	rhiza_operator_version=v0.48.6
-	rhiza_operator_digest=sha256:9bd976284b827b1f0936fd530de37df9c6df350e21dfbbe6664705e2ff1a5888
+	rhiza_operator_digest=sha256:b6c668557b0085e7ee37fc4f836a4bfa4a725eaaf5b84bc2f75c5854fea00f3b
 
 	jq -e '
 		.ProfileSecretName == "yeoul-runtime"
@@ -182,6 +182,8 @@ if [ "${YEOUL_HA_KIRI_LAB:-0}" = "1" ]; then
 	kctl get nodes -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' | \
 		grep -qx True || fail "Kubernetes node is not Ready"
 	kctl get crd rhizaclusters.rhiza.mrchypark.dev >/dev/null || fail "Rhiza v1alpha2 CRD is not installed"
+	kctl get validatingadmissionpolicy rhiza-protect-writer-replicas >/dev/null || \
+		fail "Rhiza ValidatingAdmissionPolicy rhiza-protect-writer-replicas is not installed"
 	kctl get namespace "$lab_namespace" >/dev/null || fail "lab namespace does not exist"
 	kctl -n "$lab_namespace" get deployment rhiza-operator >/dev/null || \
 		fail "operator is not installed in the lab namespace"
@@ -422,7 +424,7 @@ if [ "${YEOUL_HA_KIRI_LAB:-0}" = "1" ]; then
 				and (any($p.volumes[]?; .name == "rhiza-data" and (.emptyDir != null)))
 				and (any($p.volumes[]?; .name == "tmp" and (.emptyDir != null)))
 				and (any($p.volumes[]?; .name == "rhiza-runtime-profile" and .secret.secretName == "yeoul-runtime" and (any(.secret.items[]?; .key == "runtime.json" and .path == "runtime.json"))))
-		' >/dev/null || fail "generated Deployment does not match the Rhiza v0.42.0 embedded runtime contract"
+		' >/dev/null || fail "generated Deployment does not match the Rhiza v0.48.6 embedded runtime contract"
 	}
 
 	assert_pod_runtime() {
@@ -727,7 +729,7 @@ EOF
 
 	lab_nonce="$(date +%s)-$$"
 	lab_episode_id="ep-rhiza-ha-lab-$lab_nonce"
-	lab_marker="rhiza-v037-ha-marker-$lab_nonce"
+	lab_marker="rhiza-ha-marker-$lab_nonce"
 	printf '{"space_id":"default","episode":{"id":"%s","kind":"note","content":"%s"}}\n' \
 		"$lab_episode_id" "$lab_marker" >"$tmpdir/episode-before.json"
 
@@ -753,7 +755,7 @@ EOF
 	done <"$tmpdir/survivors-before"
 
 	survivor_episode_id="ep-rhiza-ha-survivor-$lab_nonce"
-	survivor_marker="rhiza-v037-survivor-marker-$lab_nonce"
+	survivor_marker="rhiza-ha-survivor-marker-$lab_nonce"
 	printf '{"space_id":"default","episode":{"id":"%s","kind":"note","content":"%s"}}\n' \
 		"$survivor_episode_id" "$survivor_marker" >"$tmpdir/episode-survivor.json"
 	first_survivor=$(sed -n '1p' "$tmpdir/survivors-before")
@@ -786,7 +788,7 @@ EOF
 	verify_voter_endpoints "$replacement_pod" "$lab_episode_id" "$lab_marker"
 
 	post_episode_id="ep-rhiza-ha-lab-post-$lab_nonce"
-	post_marker="rhiza-v037-ha-post-marker-$lab_nonce"
+	post_marker="rhiza-ha-post-marker-$lab_nonce"
 	printf '{"space_id":"default","episode":{"id":"%s","kind":"note","content":"%s"}}\n' \
 		"$post_episode_id" "$post_marker" >"$tmpdir/episode-after.json"
 	start_port_forward service/yeoul 80 || \
