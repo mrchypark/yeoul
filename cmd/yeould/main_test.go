@@ -57,6 +57,59 @@ func TestParseOptions(t *testing.T) {
 	}
 }
 
+func TestParseManagedOptions(t *testing.T) {
+	getenv := func(string) string {
+		t.Fatal("managed mode must not read YEOUL_HTTP_TOKEN")
+		return ""
+	}
+	opts, err := parseOptions([]string{
+		"--managed",
+		"--listen", "0.0.0.0:8080",
+		"--health-listen", "0.0.0.0:8081",
+	}, getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !opts.managed || opts.listen != "0.0.0.0:8080" || opts.healthListen != "0.0.0.0:8081" || opts.token != "" {
+		t.Fatalf("managed options = %+v", opts)
+	}
+
+	for name, extra := range map[string][]string{
+		"database":              {"--db", "/tmp/yeoul"},
+		"create":                {"--create"},
+		"restore if missing":    {"--restore-if-missing"},
+		"restore only":          {"--restore-only"},
+		"rhiza backup config":   {"--rhiza-backup-config", "/tmp/missing.json"},
+		"missing health listen": {"--health-listen", ""},
+		"invalid listen":        {"--listen", "not-an-address"},
+		"invalid health listen": {"--health-listen", "not-an-address"},
+		"overlapping listeners": {"--listen", "0.0.0.0:8080", "--health-listen", "127.0.0.1:8080"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			args := append([]string{"--managed"}, extra...)
+			if _, err := parseOptions(args, getenv); err == nil {
+				t.Fatalf("invalid managed options accepted: %v", args)
+			}
+		})
+	}
+	if _, err := parseOptions([]string{"--db", "/tmp/db", "--health-listen", "127.0.0.1:8081"}, func(string) string { return "" }); err == nil {
+		t.Fatal("--health-listen was accepted without --managed")
+	}
+}
+
+func TestManagedCheckConfigDoesNotOpenStorage(t *testing.T) {
+	err := run(context.Background(), []string{
+		"--managed", "--check-config",
+		"--listen", "0.0.0.0:8080", "--health-listen", "0.0.0.0:8081",
+	}, func(string) string {
+		t.Fatal("managed check-config read YEOUL_HTTP_TOKEN")
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestParseOptionsRhizaBackupConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rhiza.json")
 	content := `{"Provider":"s3","Endpoint":"127.0.0.1:9000","Bucket":"backup","Prefix":"yeoul/main","Region":"us-east-1","Insecure":true,"AccessKey":"access","SecretKey":"secret","SessionToken":"session","GCSServiceAccount":"{}","AzureStorageAccount":"account","AzureStorageAccountKey":"key","AzureConnectionString":"connection"}`

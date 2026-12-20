@@ -4,8 +4,8 @@ metadata:
   name: yeoul
 spec:
   selector:
-    # The operator assigns this label to generation-zero managed Pods.
-    # Install one managed cluster per namespace so this selector stays scoped.
+    # Rhiza assigns this label to generation-zero managed Pods. A static Service
+    # cannot select the CR UID before creation; use one cluster per namespace.
     rhiza.mrchypark.dev/generation: "0"
   ports:
     - name: http

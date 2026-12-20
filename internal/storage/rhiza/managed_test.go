@@ -3,6 +3,7 @@
 package rhiza
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 
 	engine "github.com/mrchypark/rhiza"
 	"github.com/mrchypark/rhiza/pkg/managedsql"
+	"github.com/mrchypark/rhiza/pkg/operator"
 )
 
 type fakeManagedSQLHost struct {
@@ -26,6 +28,19 @@ type fakeManagedSQLHost struct {
 	recoverCalls  int
 	recoverIDs    []string
 	closeCalls    int
+}
+
+type fakeManagedRuntime struct {
+	host       *managedsql.Host
+	closeCalls int
+	closeErr   error
+}
+
+func (r *fakeManagedRuntime) Host() *managedsql.Host { return r.host }
+
+func (r *fakeManagedRuntime) Close() error {
+	r.closeCalls++
+	return r.closeErr
 }
 
 func TestManagedGraphProtocol(t *testing.T) {
@@ -358,5 +373,170 @@ func TestManagedBackendPreservesMutationLimit(t *testing.T) {
 	}
 	if len(host.commands) != beforeCommands {
 		t.Fatal("oversized managed mutation reached the host")
+	}
+}
+
+func TestManagedBackendCloseDelegatesToRuntime(t *testing.T) {
+	host := &fakeManagedSQLHost{}
+	runtime := &fakeManagedRuntime{}
+	backend := &managedBackend{host: host, runtime: runtime}
+	if err := backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.closeCalls != 1 {
+		t.Fatalf("runtime close calls = %d, want 1", runtime.closeCalls)
+	}
+	if host.closeCalls != 0 {
+		t.Fatalf("host close calls = %d, want 0", host.closeCalls)
+	}
+}
+
+func TestManagedBackendCloseWithHostOnlyIsSafe(t *testing.T) {
+	host := &fakeManagedSQLHost{}
+	backend := &managedBackend{host: host}
+	if err := backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if host.closeCalls != 1 {
+		t.Fatalf("host close calls = %d, want 1", host.closeCalls)
+	}
+}
+
+func TestDecodeManagedProfileValidatesProtocolAndToken(t *testing.T) {
+	const valid = `{
+  "ApplicationProtocol":"rhiza-managed-request-graph-append-only/v1",
+  "InitImage":"ghcr.io/mrchypark/rhiza-operator:v0.47.0",
+  "PeerPort":9000,
+  "EvidenceFormat":"rhiza-managed-request-graph-append-only/v1",
+  "ProfileSecretName":"yeoul-runtime",
+  "Storage":{
+    "admin_token":"private-admin",
+    "objstore_provider":"s3",
+    "objstore_endpoint":"127.0.0.1:4566",
+    "objstore_bucket":"yeoul-test",
+    "objstore_prefix":"yeoul-managed",
+    "objstore_durability":"before-ack",
+    "local_graph_node_property_indexes":[{"label":"YeoulRecord","property":"key"}]
+  }
+}`
+	const indexProfile = `"local_graph_node_property_indexes":[{"label":"YeoulRecord","property":"key"}]`
+	profile, err := decodeManagedProfile(bytes.NewBufferString(valid))
+	if err != nil {
+		t.Fatalf("decodeManagedProfile() = %v", err)
+	}
+	if profile.AdminToken != "private-admin" {
+		t.Fatal("managed profile did not expose the admin token")
+	}
+	if profile.GuardOnly {
+		t.Fatal("ordinary managed profile was marked GuardOnly")
+	}
+
+	wrongProtocol := strings.Replace(valid, "rhiza-managed-request-graph-append-only/v1", "rhiza-managed-request-append-only/v1", 2)
+	if _, err := decodeManagedProfile(bytes.NewBufferString(wrongProtocol)); err == nil {
+		t.Fatal("graph protocol mismatch was accepted")
+	}
+	missingToken := strings.Replace(valid, `"admin_token":"private-admin"`, `"admin_token":""`, 1)
+	if _, err := decodeManagedProfile(bytes.NewBufferString(missingToken)); err == nil {
+		t.Fatal("missing admin token was accepted")
+	}
+	whitespaceToken := strings.Replace(valid, `"admin_token":"private-admin"`, `"admin_token":" \t"`, 1)
+	if _, err := decodeManagedProfile(bytes.NewBufferString(whitespaceToken)); err == nil {
+		t.Fatal("whitespace-only admin token was accepted")
+	}
+	missingIndexes := strings.Replace(valid, ",\n    "+indexProfile, "", 1)
+	if _, err := decodeManagedProfile(bytes.NewBufferString(missingIndexes)); err == nil {
+		t.Fatal("profile without the managed graph index was accepted")
+	}
+	emptyIndexes := strings.Replace(valid, indexProfile, `"local_graph_node_property_indexes":[]`, 1)
+	if _, err := decodeManagedProfile(bytes.NewBufferString(emptyIndexes)); err == nil {
+		t.Fatal("profile with an empty managed graph index was accepted")
+	}
+	wrongProperty := strings.Replace(valid, `"property":"key"`, `"property":"id"`, 1)
+	if _, err := decodeManagedProfile(bytes.NewBufferString(wrongProperty)); err == nil {
+		t.Fatal("profile with the wrong managed graph index property was accepted")
+	}
+	wrongLabel := strings.Replace(valid, `"label":"YeoulRecord"`, `"label":"YeoulMeta"`, 1)
+	if _, err := decodeManagedProfile(bytes.NewBufferString(wrongLabel)); err == nil {
+		t.Fatal("profile with the wrong managed graph index label was accepted")
+	}
+	extraIndex := strings.Replace(valid, indexProfile,
+		`"local_graph_node_property_indexes":[{"label":"YeoulRecord","property":"key"},{"label":"YeoulRecord","property":"kind"}]`, 1)
+	if _, err := decodeManagedProfile(bytes.NewBufferString(extraIndex)); err == nil {
+		t.Fatal("profile with an extra managed graph index was accepted")
+	}
+}
+
+func managedGuardOnlyProfileJSON() string {
+	return fmt.Sprintf(`{
+  "ApplicationProtocol":"rhiza-managed-request-graph-append-only/v1",
+  "InitImage":"ghcr.io/mrchypark/rhiza-operator@sha256:%s",
+  "PeerPort":9000,
+  "EvidenceFormat":"rhiza-managed-request-graph-append-only/v1",
+  "ProfileSecretName":"yeoul-runtime",
+  "WriterImage":"ghcr.io/mrchypark/yeoul@sha256:%s",
+  "Service":"yeoul",
+  "Policy":{"failureGraceSeconds":30,"cooldownSeconds":60,"maxRecoveriesPerDay":1},
+  "Storage":{
+    "admin_token":"private-admin",
+    "objstore_provider":"s3",
+    "objstore_endpoint":"127.0.0.1:4566",
+    "objstore_bucket":"yeoul-test",
+    "objstore_prefix":"yeoul-managed",
+    "objstore_durability":"before-ack",
+    "local_graph_node_property_indexes":[{"label":"YeoulRecord","property":"key"}]
+  }
+}`, strings.Repeat("1", 64), strings.Repeat("2", 64))
+}
+
+func TestDecodeManagedProfileGuardOnly(t *testing.T) {
+	const indexProfile = `"local_graph_node_property_indexes":[{"label":"YeoulRecord","property":"key"}]`
+	valid := managedGuardOnlyProfileJSON()
+	profile, err := decodeManagedProfile(bytes.NewBufferString(valid))
+	if err != nil {
+		t.Fatalf("decodeManagedProfile(GuardOnly) = %v", err)
+	}
+	if !profile.GuardOnly {
+		t.Fatal("GuardOnly profile was not marked GuardOnly")
+	}
+
+	invalid := map[string]string{
+		"mismatched durability": strings.Replace(valid, `"objstore_durability":"before-ack"`, `"objstore_durability":"async"`, 1),
+		"unpinned writer image": strings.Replace(valid,
+			"ghcr.io/mrchypark/yeoul@sha256:"+strings.Repeat("2", 64),
+			"ghcr.io/mrchypark/yeoul:latest", 1),
+		"missing managed graph index": strings.Replace(valid, ",\n    "+indexProfile, "", 1),
+	}
+	for name, raw := range invalid {
+		t.Run(name, func(t *testing.T) {
+			if _, err := decodeManagedProfile(bytes.NewBufferString(raw)); err == nil {
+				t.Fatal("invalid GuardOnly profile was accepted")
+			}
+		})
+	}
+}
+
+func TestManagedGraphIndexIsBoundToGuardAssignment(t *testing.T) {
+	profile, err := operator.DecodeV1Alpha2RuntimeProfile(strings.NewReader(managedGuardOnlyProfileJSON()))
+	if err != nil {
+		t.Fatalf("decode Rhiza GuardOnly profile: %v", err)
+	}
+	ref := operator.V1Alpha2ClusterRef{Name: "source", Namespace: "ns", UID: "uid"}
+	withIndexes, _, err := operator.BuildV1Alpha2RuntimePlan(ref, "logical", "deployment", profile, nil)
+	if err != nil {
+		t.Fatalf("build indexed GuardOnly runtime plan: %v", err)
+	}
+	profile.Storage.LocalGraphNodePropertyIndexes = nil
+	withoutIndexes, _, err := operator.BuildV1Alpha2RuntimePlan(ref, "logical", "deployment", profile, nil)
+	if err != nil {
+		t.Fatalf("build unindexed GuardOnly runtime plan: %v", err)
+	}
+	if withIndexes.AssignmentID == withoutIndexes.AssignmentID || withIndexes.PhysicalBinding == withoutIndexes.PhysicalBinding {
+		t.Fatal("GuardOnly runtime plan did not bind the managed graph index profile")
 	}
 }

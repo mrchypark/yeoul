@@ -4,4 +4,6 @@ package rhiza
 
 import "context"
 
-func OpenManaged(context.Context, ManagedConfig) (Backend, error) { return nil, ErrUnsupported }
+func OpenManaged(context.Context) (Backend, error) { return nil, ErrUnsupported }
+
+func ReadManagedProfile() (ManagedProfile, error) { return ManagedProfile{}, ErrUnsupported }
