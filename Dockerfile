@@ -11,7 +11,7 @@ COPY internal ./internal
 COPY pkg ./pkg
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/yeould ./cmd/yeould \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -buildid=" -o /out/yeould ./cmd/yeould \
     && mkdir -p /out/data \
     && chown 65532:65532 /out/data
 

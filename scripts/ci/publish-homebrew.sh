@@ -171,21 +171,12 @@ class Yeoul < Formula
   end
 
   def install
-    libexec.install Dir["*"]
-
-    runtime_env = {}
-    if OS.mac?
-      runtime_env["DYLD_LIBRARY_PATH"] = libexec/"lib"
-    elsif OS.linux?
-      runtime_env["LD_LIBRARY_PATH"] = libexec/"lib"
-    end
-
-    (bin/"yeoul").write_env_script libexec/"bin/yeoul", runtime_env
-    (bin/"yeould").write_env_script libexec/"bin/yeould", runtime_env
+    bin.install "bin/yeoul", "bin/yeould"
   end
 
   test do
     assert_match "Usage:", shell_output("#{bin}/yeoul help")
+    assert_match "Usage:", shell_output("#{bin}/yeould --help 2>&1")
   end
 end
 EOF

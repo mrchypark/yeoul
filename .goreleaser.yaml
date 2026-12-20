@@ -19,8 +19,10 @@ builds:
     goarch: [amd64]
     env:
       - CGO_ENABLED=0
+    flags:
+      - -trimpath
     ldflags:
-      - -s -w
+      - -s -w -buildid=
     mod_timestamp: "{{ .CommitTimestamp }}"
     skip: "{{ if ne .Env.RELEASE_TARGET \"linux-amd64\" }}true{{ else }}false{{ end }}"
   - id: yeould-linux-amd64
@@ -30,8 +32,10 @@ builds:
     goarch: [amd64]
     env:
       - CGO_ENABLED=0
+    flags:
+      - -trimpath
     ldflags:
-      - -s -w
+      - -s -w -buildid=
     mod_timestamp: "{{ .CommitTimestamp }}"
     skip: "{{ if ne .Env.RELEASE_TARGET \"linux-amd64\" }}true{{ else }}false{{ end }}"
   - id: yeoul-linux-arm64
@@ -41,8 +45,10 @@ builds:
     goarch: [arm64]
     env:
       - CGO_ENABLED=0
+    flags:
+      - -trimpath
     ldflags:
-      - -s -w
+      - -s -w -buildid=
     mod_timestamp: "{{ .CommitTimestamp }}"
     skip: "{{ if ne .Env.RELEASE_TARGET \"linux-arm64\" }}true{{ else }}false{{ end }}"
   - id: yeould-linux-arm64
@@ -52,8 +58,10 @@ builds:
     goarch: [arm64]
     env:
       - CGO_ENABLED=0
+    flags:
+      - -trimpath
     ldflags:
-      - -s -w
+      - -s -w -buildid=
     mod_timestamp: "{{ .CommitTimestamp }}"
     skip: "{{ if ne .Env.RELEASE_TARGET \"linux-arm64\" }}true{{ else }}false{{ end }}"
   - id: yeoul-darwin-amd64
@@ -63,8 +71,10 @@ builds:
     goarch: [amd64]
     env:
       - CGO_ENABLED=0
+    flags:
+      - -trimpath
     ldflags:
-      - -s -w
+      - -s -w -buildid=
     mod_timestamp: "{{ .CommitTimestamp }}"
     skip: "{{ if ne .Env.RELEASE_TARGET \"darwin-amd64\" }}true{{ else }}false{{ end }}"
   - id: yeould-darwin-amd64
@@ -74,8 +84,10 @@ builds:
     goarch: [amd64]
     env:
       - CGO_ENABLED=0
+    flags:
+      - -trimpath
     ldflags:
-      - -s -w
+      - -s -w -buildid=
     mod_timestamp: "{{ .CommitTimestamp }}"
     skip: "{{ if ne .Env.RELEASE_TARGET \"darwin-amd64\" }}true{{ else }}false{{ end }}"
   - id: yeoul-darwin-arm64
@@ -85,8 +97,10 @@ builds:
     goarch: [arm64]
     env:
       - CGO_ENABLED=0
+    flags:
+      - -trimpath
     ldflags:
-      - -s -w
+      - -s -w -buildid=
     mod_timestamp: "{{ .CommitTimestamp }}"
     skip: "{{ if ne .Env.RELEASE_TARGET \"darwin-arm64\" }}true{{ else }}false{{ end }}"
   - id: yeould-darwin-arm64
@@ -96,8 +110,10 @@ builds:
     goarch: [arm64]
     env:
       - CGO_ENABLED=0
+    flags:
+      - -trimpath
     ldflags:
-      - -s -w
+      - -s -w -buildid=
     mod_timestamp: "{{ .CommitTimestamp }}"
     skip: "{{ if ne .Env.RELEASE_TARGET \"darwin-arm64\" }}true{{ else }}false{{ end }}"
   - id: yeoul-windows-amd64
@@ -107,8 +123,10 @@ builds:
     goarch: [amd64]
     env:
       - CGO_ENABLED=0
+    flags:
+      - -trimpath
     ldflags:
-      - -s -w
+      - -s -w -buildid=
     mod_timestamp: "{{ .CommitTimestamp }}"
     skip: "{{ if ne .Env.RELEASE_TARGET \"windows-amd64\" }}true{{ else }}false{{ end }}"
   - id: yeould-windows-amd64
@@ -118,8 +136,10 @@ builds:
     goarch: [amd64]
     env:
       - CGO_ENABLED=0
+    flags:
+      - -trimpath
     ldflags:
-      - -s -w
+      - -s -w -buildid=
     mod_timestamp: "{{ .CommitTimestamp }}"
     skip: "{{ if ne .Env.RELEASE_TARGET \"windows-amd64\" }}true{{ else }}false{{ end }}"
 
