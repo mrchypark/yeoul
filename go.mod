@@ -10,7 +10,7 @@ require (
 	github.com/goccy/go-json v0.12.0
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/mrchypark/latticedb-go v0.17.2
-	github.com/mrchypark/rhiza v0.48.7
+	github.com/mrchypark/rhiza v0.49.1
 	golang.org/x/sys v0.51.0
 	google.golang.org/api v0.319.0
 	gopkg.in/yaml.v3 v3.0.1
@@ -90,10 +90,10 @@ require (
 	github.com/prometheus/client_model v0.6.3 // indirect
 	github.com/prometheus/common v0.74.0 // indirect
 	github.com/prometheus/procfs v0.23.0 // indirect
-	github.com/quic-go/quic-go v0.66.0 // indirect
+	github.com/quic-go/quic-go v0.67.0 // indirect
 	github.com/rs/xid v1.6.0 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.11.0 // indirect
-	github.com/thanos-io/objstore v0.0.0-20261120121752-6b4540136f59 // indirect
+	github.com/thanos-io/objstore v0.0.0-20261217161244-1bfee7d095b3 // indirect
 	github.com/tinylib/msgp v1.6.5 // indirect
 	github.com/zeebo/xxh3 v1.2.1 // indirect
 	go.etcd.io/bbolt v1.5.1 // indirect
