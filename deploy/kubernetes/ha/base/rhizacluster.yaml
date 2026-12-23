@@ -21,7 +21,7 @@ spec:
             command:
               - /yeould
             args:
-              - --managed
+              - --cluster
               - --listen
               - 0.0.0.0:8080
               - --health-listen

@@ -195,7 +195,7 @@ The resources are:
   `before-ack` object-store durability, `automaticRecovery: OFF`, and
   `deletionPolicy: Orphan`. Its single `yeoul` container declares:
   - command `/yeould`;
-  - arguments `--managed --listen 0.0.0.0:8080 --health-listen 0.0.0.0:8081`;
+  - arguments `--cluster --listen 0.0.0.0:8080 --health-listen 0.0.0.0:8081`;
   - `http` TCP 8080 and `peer-quic` UDP 9000;
   - an HTTP `readinessProbe` for `/readyz` on port 8081 with period 5s,
     timeout 2s, success threshold 1, and failure threshold 3.
@@ -233,7 +233,7 @@ and adds the managed runtime wiring:
   operator-owned PDB.
 
 The main Yeoul container does not invoke `rhiza-ha-init` or
-`serve-managed-sql`. It starts `/yeould --managed`, opens the Rhiza managed
+`serve-managed-sql`. It starts `/yeould --cluster`, opens the Rhiza managed
 runtime in-process, and serves the Yeoul API and health listener.
 
 ## Runtime ownership and listeners
@@ -245,7 +245,7 @@ bootstrap handoff, host startup, the replacement loop, and membership recovery.
 Yeoul owns its record and query semantics, REST API authentication, process
 signal handling, and HTTP lifecycle.
 
-- Each voter starts `/yeould --managed`, opens the managed host in-process via
+- Each voter starts `/yeould --cluster`, opens the managed host in-process via
   `managedruntime.OpenFromEnvironment`, and waits for host readiness, including
   learner catch-up on replacement Pods, before serving as ready.
 - Every Ready voter serves Yeoul HTTP directly (Multi-Active) without a separate
@@ -305,10 +305,11 @@ automatic recovery policy A. Before applying it:
    namespace, Service and service accounts. Restrict direct Pod traffic to
    trusted peers and the operator; prevent client ingress to `/recovery/probe`
    (the operator sends a bearer over HTTP).
-2. Pin the application image in the overlay. Create an immutable Secret
-   `yeoul-client` with key `token` for `YEOUL_HTTP_TOKEN`. Use a random value
-   distinct from the operator admin token. Only this client token authenticates
-   the API and `/readyz` in guarded mode.
+2. Pin the application image in the overlay. Optionally create an immutable
+   Secret `yeoul-client` with key `token` for `YEOUL_HTTP_TOKEN`. When set, use
+   a random value distinct from the operator admin token; only this client token
+   then authenticates the API and `/readyz` in guarded mode. When unset,
+   `Storage.admin_token` is used.
 3. Keep the Graph protocol, BeforeAck storage, and the `YeoulRecord.key` index
    declaration from above. Set these flattened top-level fields in the
    immutable runtime profile, using the exact same application image as the
@@ -361,7 +362,7 @@ Secret and a temporary overlay, and checks:
 
 - the live `RhizaCluster` uses `replicas: 3` and omits `voterCount`;
 - the generated Deployment uses the exact digest-pinned Yeoul image,
-  `/yeould --managed --listen 0.0.0.0:8080 --health-listen 0.0.0.0:8081`,
+  `/yeould --cluster --listen 0.0.0.0:8080 --health-listen 0.0.0.0:8081`,
   both fixed init containers and their identity environment, managed volume
   mounts, the profile Secret volume, and the port-8081 `/readyz` probe;
 - `Service/yeoul` is the only client Service and no static PDB exists;

@@ -39,7 +39,7 @@ type RecordWrite struct {
 // Rhiza runtime profile. AdminToken must never be logged or persisted.
 type ManagedProfile struct {
 	AdminToken string
-	GuardOnly  bool
+	Guarded    bool
 }
 
 type Record struct {
