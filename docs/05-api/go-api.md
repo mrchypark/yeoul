@@ -80,15 +80,15 @@ Yeoul has no separate archive-format validator, and compatibility with other
 existing archives is not guaranteed. Upgrading the dependency does not convert
 pre-v0.21.0 archives.
 
-Rhiza v0.49.1 keeps archive compression and inline archive tails opt-in and
+Rhiza v0.51.0 keeps archive compression and inline archive tails opt-in and
 unsupported for Local and managed deployments; Yeoul leaves both disabled.
-v0.49.1 is for new clusters and fresh Local stores only. Start with an empty
+v0.51.0 is for new clusters and fresh Local stores only. Start with an empty
 data directory and a new archive prefix. Do not reuse an earlier release's
 WAL, shared archive, or Local backup archive. Preserve earlier installations
 for logical export with the matching old binaries, and do not mix peer
 versions or perform a rolling upgrade.
 
-The current source dependencies are Rhiza v0.49.1 and `latticedb-go` v0.17.2;
+The current source dependencies are Rhiza v0.51.0 and `latticedb-go` v0.17.2;
 Rhiza requires Go 1.27.5. The read-only Local WAL inspection and pending
 recorder recovery behavior documented for Rhiza v0.23.0 remains part of the
 Local path. The

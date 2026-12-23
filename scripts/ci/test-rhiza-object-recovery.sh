@@ -126,7 +126,7 @@ wait_http "yeoul-rhiza-recovery-gcs-$run_id" 4588
 wait_http "yeoul-rhiza-recovery-azure-$run_id" 4577
 
 cd "$repo_root"
-GOWORK=off go build -o "$run_dir/yeould" ./cmd/yeould
+GOWORK=off go build -tags s3,gcs,azure -o "$run_dir/yeould" ./cmd/yeould
 results=
 failed=0
 run_provider() {
@@ -151,7 +151,7 @@ run_case() {
 	log="$run_dir/$provider-$phase.log"
 	# Values are fixed harness assignments above; word splitting passes them as env tokens.
 	set -- $env_values
-	env GOWORK=off "$@" go test ./pkg/yeoul -run "$pattern" -count=1 -v >"$log" 2>&1
+	env GOWORK=off "$@" go test -tags s3,gcs,azure ./pkg/yeoul -run "$pattern" -count=1 -v >"$log" 2>&1
 	result=$?
 	cat "$log"
 	results="$results $provider-$phase=$result"

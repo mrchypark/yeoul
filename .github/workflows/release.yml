@@ -91,29 +91,12 @@ jobs:
           scripts/ci/smoke-yeoul-memory-guidance.sh
 
       - name: Run tests
-        run: CGO_ENABLED=0 go test ./...
+        run: CGO_ENABLED=0 go test -tags s3,gcs,azure ./...
 
   verify-windows:
     name: Verify (windows/amd64)
     runs-on: windows-latest
-    defaults:
-      run:
-        shell: msys2 {0}
-    env:
-      GOROOT: /ucrt64/lib/go
-      GOPATH: /ucrt64
     steps:
-      - name: Set up MSYS2
-        uses: msys2/setup-msys2@v2
-        with:
-          update: true
-          msystem: UCRT64
-          install: >-
-            curl
-            git
-            mingw-w64-ucrt-x86_64-go
-            unzip
-
       - name: Configure Git line endings
         shell: pwsh
         run: |
@@ -129,8 +112,16 @@ jobs:
         shell: pwsh
         run: ./scripts/ci/test-install-ps1.ps1
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
       - name: Install GoReleaser
-        run: go install github.com/goreleaser/goreleaser/v2@v2.15.3
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          install-only: true
 
       - name: Validate GoReleaser config
         run: goreleaser check
@@ -141,32 +132,17 @@ jobs:
         run: goreleaser build --snapshot --clean --single-target
 
       - name: Run tests
-        run: CGO_ENABLED=0 go test ./...
+        env:
+          CGO_ENABLED: "0"
+        run: go test -tags s3,gcs,azure ./...
 
-  release-unix:
-    name: Release Asset (${{ matrix.goos }}/${{ matrix.goarch }})
+  release-assets:
+    name: Release Assets (all targets)
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
       - verify-unix
       - verify-windows
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            goos: linux
-            goarch: amd64
-          - runner: ubuntu-24.04-arm
-            goos: linux
-            goarch: arm64
-          - runner: macos-15
-            goos: darwin
-            goarch: amd64
-          - runner: macos-15
-            goos: darwin
-            goarch: arm64
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out code
         uses: actions/checkout@v4
@@ -179,65 +155,27 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Run GoReleaser
+      - name: Install GoReleaser
         uses: goreleaser/goreleaser-action@v7
         with:
           version: "~> v2"
-          args: release --clean
+          install-only: true
+
+      - name: Build and upload release assets for all targets
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TARGET: "${{ matrix.goos }}-${{ matrix.goarch }}"
-
-  release-windows:
-    name: Release Asset (windows/amd64)
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs:
-      - release-unix
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: msys2 {0}
-    env:
-      GOROOT: /ucrt64/lib/go
-      GOPATH: /ucrt64
-    steps:
-      - name: Set up MSYS2
-        uses: msys2/setup-msys2@v2
-        with:
-          update: true
-          msystem: UCRT64
-          install: >-
-            curl
-            git
-            mingw-w64-ucrt-x86_64-go
-            unzip
-
-      - name: Configure Git line endings
-        shell: pwsh
         run: |
-          git config --global core.autocrlf false
-          git config --global core.eol lf
-
-      - name: Check out code
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Install GoReleaser
-        run: go install github.com/goreleaser/goreleaser/v2@v2.15.3
-
-      - name: Run GoReleaser
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TARGET: windows-amd64
-        run: goreleaser release --clean
+          for target in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64; do
+            echo "::group::GoReleaser release (${target})"
+            RELEASE_TARGET="${target}" goreleaser release --clean
+            echo "::endgroup::"
+          done
 
   publish-release:
     name: Publish Release
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
-      - release-unix
-      - release-windows
+      - release-assets
     runs-on: ubuntu-24.04
     steps:
       - name: Check out code
