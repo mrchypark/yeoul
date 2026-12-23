@@ -308,8 +308,10 @@ automatic recovery policy A. Before applying it:
 2. Pin the application image in the overlay. Optionally create an immutable
    Secret `yeoul-client` with key `token` for `YEOUL_HTTP_TOKEN`. When set, use
    a random value distinct from the operator admin token; only this client token
-   then authenticates the API and `/readyz` in guarded mode. When unset,
-   `Storage.admin_token` is used.
+   then authenticates the API and `/readyz` in guarded mode. When unset, the
+   HTTP API and `/readyz` do not require bearer authentication
+   (`Storage.admin_token` is never used as the HTTP API token; it remains
+   scoped to `/recovery/probe`).
 3. Keep the Graph protocol, BeforeAck storage, and the `YeoulRecord.key` index
    declaration from above. Set these flattened top-level fields in the
    immutable runtime profile, using the exact same application image as the

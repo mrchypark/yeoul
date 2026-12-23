@@ -301,6 +301,7 @@ func TestRunManagedUsesProfileTokenAndMarksUnreadyOnCancel(t *testing.T) {
 		},
 	}
 
+	t.Setenv("YEOUL_HTTP_TOKEN", "")
 	finished := make(chan error, 1)
 	go func() {
 		finished <- runManagedWith(ctx, options{
@@ -338,22 +339,9 @@ func TestRunManagedUsesProfileTokenAndMarksUnreadyOnCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = response.Body.Close()
-	if response.StatusCode != http.StatusUnauthorized {
-		cancel()
-		t.Fatalf("unauthenticated API status = %d, want 401", response.StatusCode)
-	}
-
-	request, _ = http.NewRequest(http.MethodGet, "http://"+apiAddress+"/v1/health", nil)
-	request.Header.Set("Authorization", "Bearer profile-admin")
-	response, err = client.Do(request)
-	if err != nil {
-		cancel()
-		t.Fatal(err)
-	}
-	_ = response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		cancel()
-		t.Fatalf("profile-token API status = %d, want 200", response.StatusCode)
+		t.Fatalf("unauthenticated API status without YEOUL_HTTP_TOKEN = %d, want 200", response.StatusCode)
 	}
 
 	cancel()
