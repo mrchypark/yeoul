@@ -89,11 +89,9 @@ func (b *managedBackend) WithGuardProbe(next http.Handler) http.Handler {
 }
 
 // OpenManaged opens the operator-managed Rhiza runtime. Bootstrap, identity,
-// membership, replacement, and shutdown remain owned by managedruntime.
+// profile validation, membership, replacement, and shutdown remain owned by
+// managedruntime.
 func OpenManaged(ctx context.Context) (Backend, error) {
-	if _, err := ReadManagedProfile(); err != nil {
-		return nil, err
-	}
 	rt, err := managedruntime.OpenFromEnvironment(ctx)
 	if err != nil {
 		return nil, err

@@ -2,6 +2,7 @@ FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e
 
 ARG TARGETOS
 ARG TARGETARCH
+ARG RHIZA_OSS_TAGS=""
 
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -11,7 +12,11 @@ COPY internal ./internal
 COPY pkg ./pkg
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -buildid=" -o /out/yeould ./cmd/yeould \
+    case "${RHIZA_OSS_TAGS}" in \
+      ""|s3|gcs|azure) ;; \
+      *) echo "unsupported RHIZA_OSS_TAGS: ${RHIZA_OSS_TAGS}" >&2; exit 1 ;; \
+    esac \
+    && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build ${RHIZA_OSS_TAGS:+-tags "${RHIZA_OSS_TAGS}"} -trimpath -ldflags="-s -w -buildid=" -o /out/yeould ./cmd/yeould \
     && mkdir -p /out/data \
     && chown 65532:65532 /out/data
 
