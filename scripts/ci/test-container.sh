@@ -136,16 +136,25 @@ if docker run --rm --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop
 	exit 1
 fi
 
-if output=$(docker run --rm --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop=ALL \
+docker run -d --name "$name" --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop=ALL \
 	--security-opt=no-new-privileges:true --mount "type=volume,src=$volume,dst=/data" \
-	-e YEOUL_HTTP_TOKEN= "$image" --db /data/yeoul.ltdb --listen 0.0.0.0:8080 --create 2>&1); then
-	printf '%s\n' 'container unexpectedly started without a required token' >&2
-	exit 1
-fi
-printf '%s\n' "$output" | grep -F 'YEOUL_HTTP_TOKEN is required' >/dev/null || {
-	printf 'missing-token run failed for the wrong reason: %s\n' "$output" >&2
-	exit 1
-}
+	-p 127.0.0.1::8080 "$image" --db /data/yeoul.ltdb --listen 0.0.0.0:8080 --create >/dev/null
+container_created=1
+port=$(docker port "$name" 8080/tcp | head -n 1 | sed 's/.*://')
+[ -n "$port" ] || { printf '%s\n' 'Docker did not publish the container port' >&2; docker logs "$name" >&2; exit 1; }
+attempt=0
+until curl --fail --silent --show-error "http://127.0.0.1:$port/v1/health" >/dev/null 2>&1; do
+	attempt=$((attempt + 1))
+	if [ "$attempt" -ge 30 ]; then
+		docker logs "$name" >&2
+		printf '%s\n' 'unauthenticated container health check timed out' >&2
+		exit 1
+	fi
+	sleep 1
+done
+docker stop --time 15 "$name" >/dev/null
+docker rm "$name" >/dev/null
+container_created=0
 
 docker run -d --name "$name" --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop=ALL \
 	--security-opt=no-new-privileges:true --mount "type=volume,src=$volume,dst=/data" \

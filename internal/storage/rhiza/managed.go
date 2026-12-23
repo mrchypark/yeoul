@@ -72,11 +72,11 @@ func decodeManagedProfile(r io.Reader) (ManagedProfile, error) {
 	if !slices.Equal(profile.Storage.LocalGraphNodePropertyIndexes, yeoulGraphNodePropertyIndexes()) {
 		return ManagedProfile{}, errors.New("managed Rhiza profile requires the exact YeoulRecord.key property index profile")
 	}
-	guardOnly := profile.HasGuardProfile()
-	if guardOnly && profile.Policy.FailureGraceSeconds < 60 {
+	guarded := profile.HasGuardProfile()
+	if guarded && profile.Policy.FailureGraceSeconds < 60 {
 		return ManagedProfile{}, errors.New("managed Rhiza guard profile requires failureGraceSeconds >= 60")
 	}
-	return ManagedProfile{AdminToken: profile.Storage.AdminToken, GuardOnly: guardOnly}, nil
+	return ManagedProfile{AdminToken: profile.Storage.AdminToken, Guarded: guarded}, nil
 }
 
 func (b *managedBackend) WithGuardProbe(next http.Handler) http.Handler {

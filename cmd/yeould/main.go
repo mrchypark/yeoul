@@ -24,7 +24,7 @@ type options struct {
 	databasePath          string
 	listen                string
 	healthListen          string
-	managed               bool
+	cluster               bool
 	rhizaBackupConfigPath string
 	rhizaBackup           *yeoul.RhizaBackupConfig
 	create                bool
@@ -59,14 +59,14 @@ func parseOptions(args []string, getenv func(string) string) (options, error) {
 	}
 	explicit := make(map[string]bool)
 	flags.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
-	if opts.managed {
+	if opts.cluster {
 		for _, name := range []string{"db", "create", "restore-if-missing", "restore-only", "rhiza-backup-config"} {
 			if explicit[name] {
-				return opts, fmt.Errorf("--%s cannot be used with --managed", name)
+				return opts, fmt.Errorf("--%s cannot be used with --cluster", name)
 			}
 		}
 		if strings.TrimSpace(opts.healthListen) == "" {
-			return opts, errors.New("--health-listen is required with --managed")
+			return opts, errors.New("--health-listen is required with --cluster")
 		}
 		if err := validateManagedListenAddresses(opts.listen, opts.healthListen); err != nil {
 			return opts, err
@@ -75,7 +75,7 @@ func parseOptions(args []string, getenv func(string) string) (options, error) {
 		return opts, nil
 	}
 	if explicit["health-listen"] {
-		return opts, errors.New("--health-listen requires --managed")
+		return opts, errors.New("--health-listen requires --cluster")
 	}
 	if opts.rhizaBackupConfigPath != "" {
 		backup, err := readRhizaBackupConfig(opts.rhizaBackupConfigPath)
@@ -119,9 +119,6 @@ func parseOptions(args []string, getenv func(string) string) (options, error) {
 		opts.loopback = ip.IsLoopback()
 	}
 	opts.token = getenv("YEOUL_HTTP_TOKEN")
-	if !opts.loopback && opts.token == "" {
-		return opts, errors.New("YEOUL_HTTP_TOKEN is required when --listen is not loopback")
-	}
 	return opts, nil
 }
 
@@ -149,8 +146,8 @@ func optionFlagSet(opts *options, output io.Writer) *flag.FlagSet {
 	flags.SetOutput(output)
 	flags.StringVar(&opts.databasePath, "db", "", "database path (required)")
 	flags.StringVar(&opts.listen, "listen", "127.0.0.1:8080", "HTTP listen address")
-	flags.BoolVar(&opts.managed, "managed", false, "run as an embedded Rhiza operator-managed server")
-	flags.StringVar(&opts.healthListen, "health-listen", "", "unauthenticated readiness listen address (managed mode)")
+	flags.BoolVar(&opts.cluster, "cluster", false, "run as a Yeoul HA cluster node backed by Rhiza operator runtime")
+	flags.StringVar(&opts.healthListen, "health-listen", "", "unauthenticated readiness listen address (cluster mode)")
 	flags.BoolVar(&opts.create, "create", false, "create the database if it does not exist")
 	flags.StringVar(&opts.rhizaBackupConfigPath, "rhiza-backup-config", "", "JSON file containing Rhiza object-store backup settings")
 	flags.BoolVar(&opts.restoreIfMissing, "restore-if-missing", false, "restore a missing Rhiza database from the configured remote archive")
@@ -160,8 +157,8 @@ func optionFlagSet(opts *options, output io.Writer) *flag.FlagSet {
 		fmt.Fprintln(output, "Usage: yeould --db PATH [--listen HOST:PORT] [--create | --restore-if-missing] [--rhiza-backup-config PATH]")
 		fmt.Fprintln(output, "       yeould --db PATH --rhiza-backup-config PATH --restore-if-missing --restore-only")
 		fmt.Fprintln(output, "       yeould --check-config [--rhiza-backup-config PATH] [--restore-if-missing]")
-		fmt.Fprintln(output, "       yeould --managed --listen 0.0.0.0:8080 --health-listen 0.0.0.0:8081")
-		fmt.Fprintln(output, "YEOUL_HTTP_TOKEN is required for non-loopback listeners, enables auth on loopback, and must differ from Storage.admin_token in guarded --managed mode.")
+		fmt.Fprintln(output, "       yeould --cluster --listen 0.0.0.0:8080 --health-listen 0.0.0.0:8081")
+		fmt.Fprintln(output, "YEOUL_HTTP_TOKEN is optional; when set it enables bearer authentication, and in guarded --cluster mode it must differ from Storage.admin_token.")
 		fmt.Fprintln(output, "Options:")
 		flags.PrintDefaults()
 	}
@@ -181,7 +178,7 @@ func run(ctx context.Context, args []string, getenv func(string) string) (err er
 		fmt.Fprintln(os.Stdout, "configuration syntax and options valid")
 		return nil
 	}
-	if opts.managed {
+	if opts.cluster {
 		return runManaged(ctx, opts)
 	}
 	if opts.restoreOnly {
@@ -284,7 +281,7 @@ func serve(ctx context.Context, opts options, engine yeoul.Engine, listener net.
 	}
 	server := &http.Server{
 		Addr:              opts.listen,
-		Handler:           httpapi.NewHandler(engine, httpapi.Config{BearerToken: opts.token, RequireAuth: opts.token != "" || !opts.loopback, LoopbackOnly: opts.loopback, ListenPort: port}),
+		Handler:           httpapi.NewHandler(engine, httpapi.Config{BearerToken: opts.token, RequireAuth: opts.token != "", LoopbackOnly: opts.loopback, ListenPort: port}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

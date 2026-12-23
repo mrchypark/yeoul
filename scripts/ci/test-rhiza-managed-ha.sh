@@ -54,7 +54,7 @@ assert_contains "orphan deletion policy" "deletionPolicy: Orphan"
 assert_contains "HA image override" "registry.example.invalid/yeoul@sha256:REPLACE_WITH_HA_IMAGE_DIGEST"
 
 assert_contains "embedded application command" "/yeould"
-assert_contains "managed mode argument" "--managed"
+assert_contains "cluster mode argument" "--cluster"
 assert_contains "main listener argument" "0.0.0.0:8080"
 assert_contains "health listener argument" "0.0.0.0:8081"
 assert_contains "http container port" "containerPort: 8080"
@@ -383,7 +383,7 @@ if [ "${YEOUL_HA_KIRI_LAB:-0}" = "1" ]; then
 				and ($c.name == "yeoul")
 				and ($c.image == $image)
 				and ($c.command == ["/yeould"])
-				and ($c.args == ["--managed", "--listen", "0.0.0.0:8080", "--health-listen", "0.0.0.0:8081"])
+				and ($c.args == ["--cluster", "--listen", "0.0.0.0:8080", "--health-listen", "0.0.0.0:8081"])
 				and ([$c.ports[]? | select(.name == "http" and .containerPort == 8080 and .protocol == "TCP")] | length == 1)
 				and ([$c.ports[]? | select(.name == "peer-quic" and .containerPort == 9000 and .protocol == "UDP")] | length == 1)
 				and (($c.ports | length) == 2)
@@ -441,7 +441,7 @@ if [ "${YEOUL_HA_KIRI_LAB:-0}" = "1" ]; then
 				and (.spec.containers[0].name == "yeoul")
 				and (.spec.containers[0].image == $image)
 				and (.spec.containers[0].command == ["/yeould"])
-				and (.spec.containers[0].args == ["--managed", "--listen", "0.0.0.0:8080", "--health-listen", "0.0.0.0:8081"])
+				and (.spec.containers[0].args == ["--cluster", "--listen", "0.0.0.0:8080", "--health-listen", "0.0.0.0:8081"])
 				and (.spec.containers[0].readinessProbe.httpGet.path == "/readyz")
 				and (.spec.containers[0].readinessProbe.httpGet.port == 8081)
 				and ((.spec.initContainers | length) == 2)
@@ -703,7 +703,7 @@ EOF
 		and .spec.workload.podTemplate.spec.containers[0].name == "yeoul"
 		and .spec.workload.podTemplate.spec.containers[0].image == $image
 		and .spec.workload.podTemplate.spec.containers[0].command == ["/yeould"]
-		and .spec.workload.podTemplate.spec.containers[0].args == ["--managed", "--listen", "0.0.0.0:8080", "--health-listen", "0.0.0.0:8081"]
+		and .spec.workload.podTemplate.spec.containers[0].args == ["--cluster", "--listen", "0.0.0.0:8080", "--health-listen", "0.0.0.0:8081"]
 	' >/dev/null || fail "live RhizaCluster does not match the embedded HA contract"
 
 	lab_selector="rhiza.mrchypark.dev/cluster-uid=$lab_cluster_uid,rhiza.mrchypark.dev/generation=0"

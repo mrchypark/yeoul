@@ -19,11 +19,11 @@ commands.
   Rhiza storage is not supported on Windows. The HTTP API remains available on
   Windows through LatticeDB.
 - Example: `yeould --db "$HOME/.local/share/yeoul/work-memory.ltdb" --create`.
-- `--listen` overrides the default address; use `--listen 0.0.0.0:8080` only
-  with `YEOUL_HTTP_TOKEN` configured and a trusted TLS/network boundary.
-- Loopback binds do not require authentication unless `YEOUL_HTTP_TOKEN` is
-  configured. A non-loopback bind requires that environment variable; the
-  token is never accepted as a command-line argument.
+- `--listen` overrides the default address. `YEOUL_HTTP_TOKEN` is optional and
+  enables bearer authentication when configured; when exposing
+  `--listen 0.0.0.0:8080` beyond a trusted boundary, configure
+  `YEOUL_HTTP_TOKEN` and TLS. The token is never accepted as a command-line
+  argument.
 - Requests on loopback are restricted to loopback/localhost Host values at the
   listener port. An Origin, when present, must be a bare same-host HTTP(S)
   origin. Cross-site Fetch Metadata is rejected. There is no CORS allowance.

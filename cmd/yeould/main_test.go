@@ -40,8 +40,12 @@ func TestParseOptions(t *testing.T) {
 			t.Fatalf("parseOptions(%v) unexpectedly succeeded", args)
 		}
 	}
-	if _, err := parseOptions([]string{"--db", "/tmp/db", "--listen", "0.0.0.0:8080"}, getenv); err == nil {
-		t.Fatal("non-loopback bind succeeded without token")
+	opts, err = parseOptions([]string{"--db", "/tmp/db", "--listen", "0.0.0.0:8080"}, getenv)
+	if err != nil {
+		t.Fatalf("non-loopback bind failed without token: %v", err)
+	}
+	if opts.loopback || opts.token != "" {
+		t.Fatalf("unauthenticated remote options = %+v", opts)
 	}
 	opts, err = parseOptions([]string{"--db", "/tmp/db", "--listen", "[::]:8080", "--create"}, func(key string) string {
 		if key == "YEOUL_HTTP_TOKEN" {
@@ -63,15 +67,15 @@ func TestParseManagedOptions(t *testing.T) {
 		return ""
 	}
 	opts, err := parseOptions([]string{
-		"--managed",
+		"--cluster",
 		"--listen", "0.0.0.0:8080",
 		"--health-listen", "0.0.0.0:8081",
 	}, getenv)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !opts.managed || opts.listen != "0.0.0.0:8080" || opts.healthListen != "0.0.0.0:8081" || opts.token != "" {
-		t.Fatalf("managed options = %+v", opts)
+	if !opts.cluster || opts.listen != "0.0.0.0:8080" || opts.healthListen != "0.0.0.0:8081" || opts.token != "" {
+		t.Fatalf("cluster options = %+v", opts)
 	}
 
 	for name, extra := range map[string][]string{
@@ -86,20 +90,20 @@ func TestParseManagedOptions(t *testing.T) {
 		"overlapping listeners": {"--listen", "0.0.0.0:8080", "--health-listen", "127.0.0.1:8080"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			args := append([]string{"--managed"}, extra...)
+			args := append([]string{"--cluster"}, extra...)
 			if _, err := parseOptions(args, getenv); err == nil {
 				t.Fatalf("invalid managed options accepted: %v", args)
 			}
 		})
 	}
 	if _, err := parseOptions([]string{"--db", "/tmp/db", "--health-listen", "127.0.0.1:8081"}, func(string) string { return "" }); err == nil {
-		t.Fatal("--health-listen was accepted without --managed")
+		t.Fatal("--health-listen was accepted without --cluster")
 	}
 }
 
 func TestManagedCheckConfigDoesNotOpenStorage(t *testing.T) {
 	err := run(context.Background(), []string{
-		"--managed", "--check-config",
+		"--cluster", "--check-config",
 		"--listen", "0.0.0.0:8080", "--health-listen", "0.0.0.0:8081",
 	}, func(string) string {
 		t.Fatal("managed check-config read YEOUL_HTTP_TOKEN")
@@ -338,6 +342,55 @@ func TestServeCancellationClosesEngineAndReleasesListener(t *testing.T) {
 		t.Fatalf("listener was not released: %v", err)
 	}
 	_ = reopened.Close()
+}
+
+func TestServeNonLoopbackWithoutTokenAllowsUnauthenticatedRequests(t *testing.T) {
+	engine, err := yeoul.Open(context.Background(), yeoul.Config{InMemory: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		_ = engine.Close(context.Background())
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan error, 1)
+	go func() {
+		finished <- serve(ctx, options{listen: address, loopback: false, token: ""}, engine, listener)
+	}()
+
+	transport := &http.Transport{DisableKeepAlives: true}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Timeout: time.Second, Transport: transport}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		response, requestErr := client.Get("http://" + address + "/v1/health")
+		if requestErr == nil {
+			_ = response.Body.Close()
+			if response.StatusCode != http.StatusOK {
+				cancel()
+				t.Fatalf("unauthenticated non-loopback health status = %d, want 200", response.StatusCode)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatalf("server did not become ready: %v", requestErr)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cancel()
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatalf("serve returned error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve did not stop after context cancellation")
+	}
 }
 
 func TestDaemonAutoSelectsStorageForExistingAndNewDatabases(t *testing.T) {

@@ -93,7 +93,7 @@ func newDocsHandler(requireAuth bool) http.Handler {
 	config.SchemasPath = ""
 	config.CreateHooks = nil
 	config.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
-		"BearerAuth": {Type: "http", Scheme: "bearer", Description: "Required for non-loopback binds; optional on loopback unless YEOUL_HTTP_TOKEN is configured."},
+		"BearerAuth": {Type: "http", Scheme: "bearer", Description: "Optional; enforced when YEOUL_HTTP_TOKEN is configured."},
 	}
 	api := humago.New(mux, config)
 	security := []map[string][]string{{"BearerAuth": {}}}

@@ -49,10 +49,11 @@ The `.ltdb` extension remains standard for both storage backends; the directory
 contents determine the backend, not the suffix.
 
 The default listener is `127.0.0.1:8080`. Omit `--create` to require an already
-existing database. Set `YEOUL_HTTP_TOKEN` to require bearer authentication;
-non-loopback listeners are refused without it. The token is read from the
-environment, not a command-line argument. The daemon has no built-in TLS; use a
-trusted TLS boundary before exposing it beyond a local machine. There is no
+existing database. `YEOUL_HTTP_TOKEN` is optional; set it to require bearer
+authentication. It is recommended when exposing a non-loopback listener outside
+a trusted network boundary. The token is read from the environment, not a
+command-line argument. The daemon has no built-in TLS; use a trusted TLS
+boundary before exposing it beyond a local machine. There is no
 physical read-only mode, generic idempotency-key replay, raw backend endpoint,
 or checkpoint/admin route. See [Service API](../05-api/service-api.md) for the
 route set and request limits.

@@ -433,8 +433,8 @@ func TestDecodeManagedProfileValidatesProtocolAndToken(t *testing.T) {
 	if profile.AdminToken != "private-admin" {
 		t.Fatal("managed profile did not expose the admin token")
 	}
-	if profile.GuardOnly {
-		t.Fatal("ordinary managed profile was marked GuardOnly")
+	if profile.Guarded {
+		t.Fatal("ordinary managed profile was marked Guarded")
 	}
 
 	wrongProtocol := strings.Replace(valid, "rhiza-managed-request-graph-append-only/v1", "rhiza-managed-request-sql/v1", 2)
@@ -472,7 +472,7 @@ func TestDecodeManagedProfileValidatesProtocolAndToken(t *testing.T) {
 	}
 }
 
-func managedGuardOnlyProfileJSON() string {
+func managedGuardedProfileJSON() string {
 	return fmt.Sprintf(`{
   "ApplicationProtocol":"rhiza-managed-request-graph-append-only/v1",
   "InitImage":"ghcr.io/mrchypark/rhiza-operator@sha256:%s",
@@ -494,15 +494,15 @@ func managedGuardOnlyProfileJSON() string {
 }`, strings.Repeat("1", 64), strings.Repeat("2", 64))
 }
 
-func TestDecodeManagedProfileGuardOnly(t *testing.T) {
+func TestDecodeManagedProfileGuarded(t *testing.T) {
 	const indexProfile = `"local_graph_node_property_indexes":[{"label":"YeoulRecord","property":"key"}]`
-	valid := managedGuardOnlyProfileJSON()
+	valid := managedGuardedProfileJSON()
 	profile, err := decodeManagedProfile(bytes.NewBufferString(valid))
 	if err != nil {
-		t.Fatalf("decodeManagedProfile(GuardOnly) = %v", err)
+		t.Fatalf("decodeManagedProfile(Guarded) = %v", err)
 	}
-	if !profile.GuardOnly {
-		t.Fatal("GuardOnly profile was not marked GuardOnly")
+	if !profile.Guarded {
+		t.Fatal("guarded profile was not marked Guarded")
 	}
 
 	invalid := map[string]string{
@@ -516,28 +516,28 @@ func TestDecodeManagedProfileGuardOnly(t *testing.T) {
 	for name, raw := range invalid {
 		t.Run(name, func(t *testing.T) {
 			if _, err := decodeManagedProfile(bytes.NewBufferString(raw)); err == nil {
-				t.Fatal("invalid GuardOnly profile was accepted")
+				t.Fatal("invalid guarded profile was accepted")
 			}
 		})
 	}
 }
 
 func TestManagedGraphIndexIsBoundToGuardAssignment(t *testing.T) {
-	profile, err := operator.DecodeV1Alpha2RuntimeProfile(strings.NewReader(managedGuardOnlyProfileJSON()))
+	profile, err := operator.DecodeV1Alpha2RuntimeProfile(strings.NewReader(managedGuardedProfileJSON()))
 	if err != nil {
-		t.Fatalf("decode Rhiza GuardOnly profile: %v", err)
+		t.Fatalf("decode Rhiza guarded profile: %v", err)
 	}
 	ref := operator.V1Alpha2ClusterRef{Name: "source", Namespace: "ns", UID: "uid"}
 	withIndexes, _, err := operator.BuildV1Alpha2RuntimePlan(ref, "logical", "deployment", profile, nil)
 	if err != nil {
-		t.Fatalf("build indexed GuardOnly runtime plan: %v", err)
+		t.Fatalf("build indexed guarded runtime plan: %v", err)
 	}
 	profile.Storage.LocalGraphNodePropertyIndexes = nil
 	withoutIndexes, _, err := operator.BuildV1Alpha2RuntimePlan(ref, "logical", "deployment", profile, nil)
 	if err != nil {
-		t.Fatalf("build unindexed GuardOnly runtime plan: %v", err)
+		t.Fatalf("build unindexed guarded runtime plan: %v", err)
 	}
 	if withIndexes.AssignmentID == withoutIndexes.AssignmentID || withIndexes.PhysicalBinding == withoutIndexes.PhysicalBinding {
-		t.Fatal("GuardOnly runtime plan did not bind the managed graph index profile")
+		t.Fatal("guarded runtime plan did not bind the managed graph index profile")
 	}
 }

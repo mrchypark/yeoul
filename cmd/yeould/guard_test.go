@@ -26,17 +26,29 @@ func (*guardBackend) WithGuardProbe(next http.Handler) http.Handler {
 	})
 }
 
-func TestGuardOnly(t *testing.T) {
-	for _, token := range []string{"", "operator", " operator "} {
+func TestGuardedManagedRuntime(t *testing.T) {
+	for _, token := range []string{"operator", " operator "} {
 		t.Setenv("YEOUL_HTTP_TOKEN", token)
 		err := runManagedWith(context.Background(), options{}, managedOpeners{
 			readProfile: func() (rhizastore.ManagedProfile, error) {
-				return rhizastore.ManagedProfile{AdminToken: "operator", GuardOnly: true}, nil
+				return rhizastore.ManagedProfile{AdminToken: "operator", Guarded: true}, nil
 			},
 		})
 		if err == nil || !strings.Contains(err.Error(), "distinct") {
-			t.Fatalf("expected client credential rejection: %v", err)
+			t.Fatalf("expected client credential rejection for %q: %v", token, err)
 		}
+	}
+	t.Setenv("YEOUL_HTTP_TOKEN", "")
+	err := runManagedWith(context.Background(), options{}, managedOpeners{
+		readProfile: func() (rhizastore.ManagedProfile, error) {
+			return rhizastore.ManagedProfile{AdminToken: "operator", Guarded: true}, nil
+		},
+		openBackend: func(context.Context) (rhizastore.Backend, error) {
+			return nil, nil
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "backend unavailable") {
+		t.Fatalf("expected empty YEOUL_HTTP_TOKEN to proceed past auth check: %v", err)
 	}
 	r := newManagedRuntime(&guardBackend{}, "client", &testManagedEngine{}, "8080")
 	r.guarded = true

@@ -304,7 +304,7 @@ func TestRunManagedUsesProfileTokenAndMarksUnreadyOnCancel(t *testing.T) {
 	finished := make(chan error, 1)
 	go func() {
 		finished <- runManagedWith(ctx, options{
-			managed:      true,
+			cluster:      true,
 			listen:       apiAddress,
 			healthListen: healthAddress,
 		}, openers)

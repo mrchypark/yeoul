@@ -49,10 +49,12 @@ func runManagedWith(ctx context.Context, opts options, openers managedOpeners) e
 		return fmt.Errorf("read managed Rhiza profile: %w", err)
 	}
 	token := profile.AdminToken
-	if profile.GuardOnly {
-		token = os.Getenv("YEOUL_HTTP_TOKEN")
-		if strings.TrimSpace(token) == "" || strings.TrimSpace(token) != token || tokensEqual(token, profile.AdminToken) {
-			return errors.New("GuardOnly requires a distinct YEOUL_HTTP_TOKEN")
+	if profile.Guarded {
+		if clientToken := os.Getenv("YEOUL_HTTP_TOKEN"); clientToken != "" {
+			if strings.TrimSpace(clientToken) != clientToken || tokensEqual(clientToken, profile.AdminToken) {
+				return errors.New("YEOUL_HTTP_TOKEN in guarded mode must be trimmed and distinct from Storage.admin_token")
+			}
+			token = clientToken
 		}
 	}
 	backend, err := openers.openBackend(ctx)
@@ -68,7 +70,7 @@ func runManagedWith(ctx context.Context, opts options, openers managedOpeners) e
 	}
 
 	runtime := newManagedRuntime(backend, token, engine, managedListenPort(opts.listen))
-	runtime.guarded = profile.GuardOnly
+	runtime.guarded = profile.Guarded
 	if err := runtime.activate(); err != nil {
 		return errors.Join(err, runtime.close())
 	}
