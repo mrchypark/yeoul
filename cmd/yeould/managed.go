@@ -48,13 +48,10 @@ func runManagedWith(ctx context.Context, opts options, openers managedOpeners) e
 	if err != nil {
 		return fmt.Errorf("read managed Rhiza profile: %w", err)
 	}
-	token := profile.AdminToken
-	if profile.Guarded {
-		if clientToken := os.Getenv("YEOUL_HTTP_TOKEN"); clientToken != "" {
-			if strings.TrimSpace(clientToken) != clientToken || tokensEqual(clientToken, profile.AdminToken) {
-				return errors.New("YEOUL_HTTP_TOKEN in guarded mode must be trimmed and distinct from Storage.admin_token")
-			}
-			token = clientToken
+	token := os.Getenv("YEOUL_HTTP_TOKEN")
+	if token != "" && profile.Guarded {
+		if strings.TrimSpace(token) != token || tokensEqual(token, profile.AdminToken) {
+			return errors.New("YEOUL_HTTP_TOKEN in guarded mode must be trimmed and distinct from Storage.admin_token")
 		}
 	}
 	backend, err := openers.openBackend(ctx)
@@ -118,7 +115,7 @@ func newManagedRuntime(backend managedBackend, token string, engine yeoul.Engine
 	r.newHandler = func(engine yeoul.Engine) http.Handler {
 		return httpapi.NewHandler(engine, httpapi.Config{
 			BearerToken: token,
-			RequireAuth: true,
+			RequireAuth: token != "",
 			ListenPort:  listenPort,
 		})
 	}
@@ -220,7 +217,7 @@ func (r *managedRuntime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 func (r *managedRuntime) serveAPIReady(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !bearerAuthorized(req, r.token) {
+	if r.token != "" && !bearerAuthorized(req, r.token) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return

@@ -75,4 +75,27 @@ func TestGuardedManagedRuntime(t *testing.T) {
 			t.Errorf("%s: got %d, want %d", tc.path, w.Code, tc.status)
 		}
 	}
+
+	unauth := newManagedRuntime(&guardBackend{}, "", &testManagedEngine{}, "8080")
+	unauth.guarded = true
+	if err := unauth.activate(); err != nil {
+		t.Fatal(err)
+	}
+	defer unauth.close()
+	for _, tc := range []struct {
+		path, token string
+		status      int
+	}{
+		{probe, "operator", 200}, {probe, "", 403}, {"/readyz", "", 204}, {"/health/ready", "", 204},
+	} {
+		req := httptest.NewRequest("GET", tc.path, nil)
+		if tc.token != "" {
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+		}
+		w := httptest.NewRecorder()
+		unauth.ServeHTTP(w, req)
+		if w.Code != tc.status {
+			t.Errorf("unauth %s: got %d, want %d", tc.path, w.Code, tc.status)
+		}
+	}
 }
