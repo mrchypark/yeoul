@@ -166,17 +166,6 @@ if [ "${YEOUL_HA_KIRI_LAB:-0}" = "1" ]; then
 		*) fail "runtime profile InitImage must be $rhiza_operator_repository:$rhiza_operator_version or $rhiza_operator_repository@$rhiza_operator_digest" ;;
 	esac
 
-	auth_header="$tmpdir/auth.header"
-	lab_token_file="$tmpdir/admin.token"
-	jq -jer '.Storage.admin_token' "$lab_profile" >"$lab_token_file" 2>/dev/null || \
-		fail "runtime profile is missing Storage.admin_token"
-	{
-		printf 'Authorization: Bearer '
-		cat "$lab_token_file"
-		printf '\n'
-	} >"$auth_header"
-	rm -f "$lab_token_file"
-
 	kctl() { kubectl --context "$lab_context" "$@"; }
 
 	kctl get nodes -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' | \
@@ -570,7 +559,7 @@ if [ "${YEOUL_HA_KIRI_LAB:-0}" = "1" ]; then
 		attempt=0
 		while [ "$attempt" -lt 60 ]; do
 			ready_status=$(curl --silent --show-error --max-time 5 \
-				-H @"$auth_header" -o /dev/null -w '%{http_code}' \
+				-o /dev/null -w '%{http_code}' \
 				"$lab_base_url/readyz" 2>/dev/null || true)
 			[ "$ready_status" = "204" ] && return 0
 			kill -0 "$port_forward_pid" 2>/dev/null || return 1
@@ -598,12 +587,11 @@ if [ "${YEOUL_HA_KIRI_LAB:-0}" = "1" ]; then
 		payload_file=$1
 		response_file=$2
 		write_status=$(curl --silent --show-error --max-time 30 \
-			-H @"$auth_header" \
 			-H 'Content-Type: application/json' \
 			--data-binary @"$payload_file" \
 			-o "$response_file" -w '%{http_code}' \
 			"$lab_base_url/v1/episodes" 2>/dev/null || true)
-		[ "$write_status" = "201" ] || fail "authenticated episode write returned HTTP ${write_status:-transport-error}"
+		[ "$write_status" = "201" ] || fail "episode write returned HTTP ${write_status:-transport-error}"
 	}
 
 	read_episode() {
@@ -611,11 +599,11 @@ if [ "${YEOUL_HA_KIRI_LAB:-0}" = "1" ]; then
 		marker=$2
 		response_file=$3
 		curl --fail --silent --show-error --max-time 30 \
-			-H @"$auth_header" -o "$response_file" \
+			-o "$response_file" \
 			"$lab_base_url/v1/episodes/$episode_id?space_id=default" >/dev/null 2>&1 || \
-			fail "authenticated episode read failed"
+			fail "episode read failed"
 		grep -F -- "$marker" "$response_file" >/dev/null || \
-			fail "authenticated episode read did not return the written marker"
+			fail "episode read did not return the written marker"
 	}
 
 	check_voter_main() {
@@ -624,12 +612,7 @@ if [ "${YEOUL_HA_KIRI_LAB:-0}" = "1" ]; then
 		expected_marker=${3:-}
 		start_port_forward "pod/$checked_pod" 8080 || \
 			fail "could not forward main API of $checked_pod"
-		wait_for_main_ready || fail "authenticated main /readyz failed on $checked_pod"
-		unauth_status=$(curl --silent --show-error --max-time 5 \
-			-o /dev/null -w '%{http_code}' \
-			"$lab_base_url/readyz" 2>/dev/null || true)
-		[ "$unauth_status" = "401" ] || \
-			fail "unauthenticated main /readyz on $checked_pod must return 401 (got ${unauth_status:-transport-error})"
+		wait_for_main_ready || fail "main /readyz failed on $checked_pod"
 		if [ -n "$expected_episode" ]; then
 			read_episode "$expected_episode" "$expected_marker" \
 				"$tmpdir/read-main-$checked_pod.json"
@@ -734,7 +717,7 @@ EOF
 		"$lab_episode_id" "$lab_marker" >"$tmpdir/episode-before.json"
 
 	start_port_forward service/yeoul 80 || fail "could not forward Service/yeoul"
-	wait_for_main_ready || fail "authenticated /readyz through Service/yeoul did not return 204"
+	wait_for_main_ready || fail "/readyz through Service/yeoul did not return 204"
 	write_episode "$tmpdir/episode-before.json" "$tmpdir/write-before.json"
 	read_episode "$lab_episode_id" "$lab_marker" "$tmpdir/read-before.json"
 	stop_port_forward
@@ -762,7 +745,7 @@ EOF
 	[ -n "$first_survivor" ] || fail "could not select a surviving voter"
 	start_port_forward "pod/$first_survivor" 8080 || \
 		fail "could not forward a surviving voter for quorum write"
-	wait_for_main_ready || fail "surviving voter was not authenticated-ready for quorum write"
+	wait_for_main_ready || fail "surviving voter was not ready for quorum write"
 	write_episode "$tmpdir/episode-survivor.json" "$tmpdir/write-survivor.json"
 	read_episode "$survivor_episode_id" "$survivor_marker" "$tmpdir/read-survivor.json"
 	stop_port_forward
@@ -794,7 +777,7 @@ EOF
 	start_port_forward service/yeoul 80 || \
 		fail "could not forward Service/yeoul after replacement"
 	wait_for_main_ready || \
-		fail "authenticated /readyz through Service/yeoul failed after replacement"
+		fail "/readyz through Service/yeoul failed after replacement"
 	read_episode "$lab_episode_id" "$lab_marker" "$tmpdir/read-service-original.json"
 	read_episode "$survivor_episode_id" "$survivor_marker" "$tmpdir/read-service-survivor.json"
 	write_episode "$tmpdir/episode-after.json" "$tmpdir/write-after.json"

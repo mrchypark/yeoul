@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	latticedb "github.com/mrchypark/latticedb-go"
 	"github.com/mrchypark/yeoul/pkg/policy"
 	"github.com/mrchypark/yeoul/pkg/retrieval"
 	"github.com/mrchypark/yeoul/pkg/yeoul"
@@ -71,10 +70,8 @@ type inspectSchemaResult struct {
 }
 
 type inspectSchemaTable struct {
-	Name     string `json:"name"`
-	Type     string `json:"type"`
-	Database string `json:"database,omitempty"`
-	Comment  string `json:"comment,omitempty"`
+	Name string `json:"name"`
+	Type string `json:"type"`
 }
 
 type inspectCountsResult struct {
@@ -923,7 +920,7 @@ Usage:
 
 	result := inspectSchemaResult{
 		DatabasePath: dbPath,
-		Version:      latticedb.Version(),
+		Version:      yeoul.SchemaVersion,
 		Tables:       make([]inspectSchemaTable, 0, 7),
 	}
 	for _, label := range []string{"Source", "Episode", "Entity", "Fact", "FactRevision", "EntityRevision", "YeoulMigration"} {

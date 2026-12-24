@@ -29,6 +29,10 @@ type Config struct {
 	RequireAuth  bool
 	LoopbackOnly bool
 	ListenPort   string
+	// ReadyCheck optionally overrides the /v1/health readiness probe (falling back
+	// to an Engine sentinel lookup when nil). Any non-nil error returns 503 with a
+	// generic message so internal storage errors are never exposed.
+	ReadyCheck func(context.Context) error
 }
 
 type apiError struct {
@@ -95,7 +99,12 @@ func (h *handler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		path = "/"
 	}
 	if r.Method == http.MethodGet && path == "/v1/health" {
-		if _, err := h.engine.GetRecord(r.Context(), yeoul.GetRecordRequest{Kind: "fact", ID: "__yeoul_health_probe__"}); err != nil {
+		if h.cfg.ReadyCheck != nil {
+			if err := h.cfg.ReadyCheck(r.Context()); err != nil {
+				h.writeError(w, requestID, "storage_failure", "database is not ready", nil, http.StatusServiceUnavailable)
+				return
+			}
+		} else if _, err := h.engine.GetRecord(r.Context(), yeoul.GetRecordRequest{Kind: "fact", ID: "__yeoul_health_probe__"}); err != nil {
 			var coreErr *yeoul.Error
 			if !errors.As(err, &coreErr) || coreErr.Code != yeoul.ErrFactNotFound {
 				h.writeError(w, requestID, "storage_failure", "database is not ready", nil, http.StatusServiceUnavailable)
@@ -375,9 +384,6 @@ func (h *handler) getRecord(w http.ResponseWriter, r *http.Request, requestID, p
 	if query.asOf != nil {
 		request.Temporal.AsOf = query.asOf
 	}
-	request.Include.Provenance = query.provenance
-	request.Include.RelatedEntities = query.related
-	request.Include.SupportingEpisodes = query.supporting
 	result, err := h.engine.GetRecord(r.Context(), request)
 	if err != nil {
 		h.writeCoreError(w, requestID, query.spaceID, err)
@@ -459,17 +465,11 @@ func (h *handler) readBody(w http.ResponseWriter, r *http.Request, requestID str
 		return false
 	}
 	if err := decodeJSON(body, target); err != nil {
-		if errors.Is(err, errBodyTooLarge) {
-			h.writeError(w, requestID, "request_too_large", "request body exceeds the size limit", nil, http.StatusRequestEntityTooLarge)
-		} else {
-			h.writeError(w, requestID, "invalid_argument", "invalid JSON request body", map[string]any{"reason": err.Error()}, http.StatusBadRequest)
-		}
+		h.writeError(w, requestID, "invalid_argument", "invalid JSON request body", map[string]any{"reason": err.Error()}, http.StatusBadRequest)
 		return false
 	}
 	return true
 }
-
-var errBodyTooLarge = errors.New("request body too large")
 
 type requestBodyError struct{ error }
 
@@ -482,7 +482,7 @@ func (h *handler) readRawBody(w http.ResponseWriter, r *http.Request, requestID 
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		if errors.Is(err, errBodyTooLarge) || isMaxBytesError(err) {
+		if isMaxBytesError(err) {
 			h.writeError(w, requestID, "request_too_large", "request body exceeds the size limit", nil, http.StatusRequestEntityTooLarge)
 		} else {
 			h.writeError(w, requestID, "invalid_argument", "could not read request body", nil, http.StatusBadRequest)
@@ -637,19 +637,27 @@ func (h *handler) safeBrowserRequest(r *http.Request) bool {
 	return true
 }
 
-func (h *handler) authorized(r *http.Request) bool {
-	if h.cfg.BearerToken == "" {
+// TokensEqual compares two bearer tokens in constant time.
+func TokensEqual(a, b string) bool {
+	aHash := sha256.Sum256([]byte(a))
+	bHash := sha256.Sum256([]byte(b))
+	return subtle.ConstantTimeCompare(aHash[:], bHash[:]) == 1
+}
+
+// VerifyBearerToken reports whether req carries a Bearer token matching token.
+func VerifyBearerToken(req *http.Request, token string) bool {
+	if req == nil || token == "" {
 		return false
 	}
-	value := r.Header.Get("Authorization")
-	parts := strings.SplitN(value, " ", 2)
+	parts := strings.SplitN(req.Header.Get("Authorization"), " ", 2)
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
 		return false
 	}
-	provided := strings.TrimLeft(parts[1], " ")
-	providedHash := sha256.Sum256([]byte(provided))
-	tokenHash := sha256.Sum256([]byte(h.cfg.BearerToken))
-	return subtle.ConstantTimeCompare(providedHash[:], tokenHash[:]) == 1
+	return TokensEqual(strings.TrimLeft(parts[1], " "), token)
+}
+
+func (h *handler) authorized(r *http.Request) bool {
+	return VerifyBearerToken(r, h.cfg.BearerToken)
 }
 
 func (h *handler) writeCoreError(w http.ResponseWriter, requestID, spaceID string, err error) {

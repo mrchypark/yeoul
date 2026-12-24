@@ -111,9 +111,6 @@ func buildEntityMergeCandidates(payload *exportFile) []entityMergeCandidate {
 		if len(entities) < 2 {
 			continue
 		}
-		if len(entities) < 2 {
-			continue
-		}
 		sort.Slice(entities, func(i, j int) bool { return entities[i].ID < entities[j].ID })
 		sourceIDs := make([]string, 0, len(entities)-1)
 		for _, entity := range entities[1:] {

@@ -5,9 +5,11 @@ script_dir=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 repo_root=$(CDPATH='' cd "${script_dir}/../.." && pwd)
 
 matches=$(
-  git -C "${repo_root}" grep -n -E '"(MATCH|CREATE|MERGE|DELETE|RETURN|CALL) ' -- '*.go' \
+  git -C "${repo_root}" grep -n -E '["`][[:space:]]*(OPTIONAL[[:space:]]+MATCH|MATCH|CREATE|MERGE|DELETE|RETURN|CALL|UNWIND) ' -- '*.go' \
     ':!internal/storage/lattice/**' \
     ':!internal/storage/rhiza/rhiza.go' \
+    ':!internal/storage/rhiza/managed.go' \
+    ':!internal/storage/rhiza/types.go' \
     ':!*_test.go' || true
 )
 

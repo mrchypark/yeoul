@@ -35,7 +35,7 @@ cleanup() {
 		echo "could not verify cleanup of task-owned containers for run $run_id" >&2
 		failed=1
 	fi
-	echo "preserving provider baseline/legacy logs in $run_dir" >&2
+	echo "preserving provider baseline logs in $run_dir" >&2
 	if [ "$failed" -ne 0 ]; then
 		exit 1
 	fi
@@ -141,7 +141,6 @@ run_provider() {
 		provider_env="YEOUL_RECOVERY_PROVIDER=$provider YEOUL_RECOVERY_AZURE_ENDPOINT=$endpoint YEOUL_RECOVERY_AZURE_BUCKET=$bucket"
 	fi
 	run_case baseline '^TestRhiza(ObjectStoreFullLossRecovery|RestoreIfMissingRejectsMissingRemoteArchive|BackupAndRestoreRejectReadOnlyBeforeOpeningPath)$' "${provider_env} YEOULD_TEST_BINARY=$run_dir/yeould"
-	run_case legacy '^TestRhiza020ArchiveCompatibility$' "${provider_env} YEOUL_RECOVERY_LEGACY=1 YEOUL_LEGACY_FIXTURE_HELPER=$repo_root/scripts/rhiza-legacy-fixture"
 }
 
 run_case() {

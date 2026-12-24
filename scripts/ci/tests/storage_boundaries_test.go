@@ -71,12 +71,26 @@ func TestStorageBoundaryCheckerAllowsOnlyAuthorizedAdapters(t *testing.T) {
 	for _, path := range []string{
 		"internal/storage/lattice/adapter.go",
 		"internal/storage/rhiza/rhiza.go",
+		"internal/storage/rhiza/managed.go",
+		"internal/storage/rhiza/types.go",
 	} {
 		t.Run("allows "+path, func(t *testing.T) {
 			if out, err := runStorageBoundaryCheck(t, rawCypherFixture(path)); err != nil {
 				t.Fatalf("authorized adapter rejected: %v\n%s", err, out)
 			}
 		})
+	}
+}
+
+func TestStorageBoundaryCheckerRejectsBacktickCypher(t *testing.T) {
+	out, err := runStorageBoundaryCheck(t, map[string]string{
+		"pkg/yeoul/backtick.go": "package fixture\n\nfunc query() { _ = `MATCH (e:Entity) RETURN e` }\n",
+	})
+	if err == nil {
+		t.Fatalf("backtick Cypher was unexpectedly accepted; output: %s", out)
+	}
+	if !strings.Contains(out, "pkg/yeoul/backtick.go") {
+		t.Fatalf("rejection did not identify backtick.go: %s", out)
 	}
 }
 

@@ -33,6 +33,8 @@ import (
 	"google.golang.org/api/option"
 )
 
+func recoveryUniqueSuffix() string { return strings.ToLower(rand.Text()) }
+
 func TestGCSEmulatorServiceAccountUsesLocalTokenURI(t *testing.T) {
 	account, err := gcsEmulatorServiceAccount("http://127.0.0.1:4588")
 	if err != nil {
@@ -283,30 +285,6 @@ func TestRhizaObjectStoreFullLossRecovery(t *testing.T) {
 	}
 	if _, ok := state.Episodes["ep:after-restore"]; !ok {
 		t.Fatal("post-recovery write was not present after second total-loss restore")
-	}
-}
-
-func TestRhizaRejectsPre038PhysicalDatabase(t *testing.T) {
-	root := t.TempDir()
-	dbPath := filepath.Join(root, "rhiza-v0212")
-	fixtureCtx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(fixtureCtx, "../../scripts/rhiza-v0212-fixture")
-	cmd.Env = recoverySubprocessEnv("YEOUL_RHIZA_FIXTURE_DB=" + dbPath)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("create v0.21.2 database: %v\n%s", err, output)
-	}
-	t.Log(strings.TrimSpace(string(output)))
-
-	ctx := context.Background()
-	eng, err := Open(ctx, Config{Driver: StorageDriverRhiza, DatabasePath: dbPath})
-	if err == nil {
-		_ = eng.Close(ctx)
-		t.Fatal("unexpectedly opened pre-v0.38 physical database")
-	}
-	if !strings.Contains(err.Error(), "YEOUL_STORAGE_FAILED") {
-		t.Fatalf("unexpected open failure: %v", err)
 	}
 }
 

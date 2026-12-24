@@ -35,12 +35,5 @@ func OpenMaintenance(ctx context.Context, databasePath string) (Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	state, err := store.Load()
-	if err != nil {
-		_ = store.Close()
-		return nil, err
-	}
-	maintenance := newEngine(cfg, store)
-	maintenance.applyState(*state)
-	return maintenance, nil
+	return openEngineFromStore(cfg, store)
 }

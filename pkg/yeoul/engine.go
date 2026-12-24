@@ -70,6 +70,9 @@ type engine struct {
 	migrationWatermarks map[string]MigrationWatermark
 }
 
+// SchemaVersion identifies the Yeoul logical storage schema version reported by inspection tools.
+const SchemaVersion = "v1"
+
 func Open(ctx context.Context, cfg Config) (Engine, error) {
 	_ = ctx
 
@@ -84,7 +87,10 @@ func Open(ctx context.Context, cfg Config) (Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openEngineFromStore(cfg, store)
+}
 
+func openEngineFromStore(cfg Config, store stateStore) (Engine, error) {
 	state, err := store.Load()
 	if err != nil {
 		_ = store.Close()
@@ -1099,13 +1105,13 @@ func (e *engine) applyState(state persistedState) {
 	defer e.mu.Unlock()
 
 	e.sequence = state.Sequence
-	e.sources = defaultSources(state.Sources)
-	e.episodes = defaultEpisodes(state.Episodes)
-	e.entities = defaultEntities(state.Entities)
-	e.facts = defaultFacts(state.Facts)
-	e.factRevisions = defaultFactRevisions(state.FactRevisions)
-	e.entityRevisions = defaultEntityRevisions(state.EntityRevisions)
-	e.migrationWatermarks = defaultMigrationWatermarks(state.MigrationWatermarks)
+	e.sources = defaultMap(state.Sources)
+	e.episodes = defaultMap(state.Episodes)
+	e.entities = defaultMap(state.Entities)
+	e.facts = defaultMap(state.Facts)
+	e.factRevisions = defaultMap(state.FactRevisions)
+	e.entityRevisions = defaultMap(state.EntityRevisions)
+	e.migrationWatermarks = defaultMap(state.MigrationWatermarks)
 	e.seedBitemporalRevisionsLocked()
 }
 
