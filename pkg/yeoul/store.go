@@ -178,7 +178,7 @@ func openStateStoreWithOwnership(cfg Config, ownership openStoreOwnership) (stat
 		}
 	}
 
-	lock, err := acquireOpenOwnership(cfg, databasePath, ownership)
+	lock, err := acquireOpenOwnership(databasePath, ownership)
 	if err != nil {
 		return nil, err
 	}
@@ -283,31 +283,9 @@ func (s *ownershipStore) FactCandidateReady() bool {
 }
 
 // acquireOpenOwnership takes the ownership lock that an open holds for the
-// store's lifetime: the shared lock for an ordinary open and the exclusive
-// lock for maintenance or recovery.
-//
-// A contended lock means a migration owns the database. A migration holds it for
-// the whole conversion, far longer than the retry window below, so the retries
-// only absorb the moment another opener spends recovering an interrupted
-// migration.
-//
-// A writable open takes the exclusive lock because the native engine refuses a
-// writable handle while any other handle is open, and because its version
-// inspection and its writable open have to be one uninterrupted step: a
-// database that another owner creates or replaces between those two steps would
-// otherwise reach a writable open before this build established that it can
-// read it. The exclusive lock makes the pair of steps a critical section
-// against every other Yeoul owner of the same database.
-//
-// A read-only open never proceeds without ownership. Ownership that cannot be
-// established may mean another process is migrating this database right now, and
-// an open without the lock could read a half-converted database or install a
-// recovery over a live one, so the failure is reported instead.
-//
-// The exclusive lock is only granted while no other store holds the database,
-// so a maintenance or recovery operation cannot proceed beside another owner.
-func acquireOpenOwnership(cfg Config, databasePath string, ownership openStoreOwnership) (*databaseOwnershipLock, error) {
-	_ = cfg
+// store's lifetime: shared for ordinary opens and exclusive for maintenance,
+// migration, or restore operations.
+func acquireOpenOwnership(databasePath string, ownership openStoreOwnership) (*databaseOwnershipLock, error) {
 	exclusive := ownership == openStoreExclusiveOwnership
 	for attempt := 0; attempt < ownershipAcquireAttempts; attempt++ {
 		lock, err := acquireDatabaseOwnership(databasePath, exclusive)
@@ -325,8 +303,8 @@ func acquireOpenOwnership(cfg Config, databasePath string, ownership openStoreOw
 	return nil, migrationInProgressError(databasePath)
 }
 
-// migrationRecoveryPending detects an interrupted conversion. Its source
-// engine is no longer available, so opening must fail without changing files.
+// migrationRecoveryPending detects an interrupted storage migration marker so
+// opening fails closed without modifying partial files.
 func migrationRecoveryPending(databasePath string) (bool, error) {
 	_, err := os.Stat(databaseMigrationMarkerPath(databasePath))
 	if errors.Is(err, os.ErrNotExist) {
@@ -540,51 +518,9 @@ func (memoryStore) Close() error {
 	return nil
 }
 
-func defaultSources(in map[string]Source) map[string]Source {
+func defaultMap[K comparable, V any](in map[K]V) map[K]V {
 	if in != nil {
 		return in
 	}
-	return make(map[string]Source)
-}
-
-func defaultEpisodes(in map[string]Episode) map[string]Episode {
-	if in != nil {
-		return in
-	}
-	return make(map[string]Episode)
-}
-
-func defaultEntities(in map[string]Entity) map[string]Entity {
-	if in != nil {
-		return in
-	}
-	return make(map[string]Entity)
-}
-
-func defaultFacts(in map[string]Fact) map[string]Fact {
-	if in != nil {
-		return in
-	}
-	return make(map[string]Fact)
-}
-
-func defaultFactRevisions(in map[string]FactRevision) map[string]FactRevision {
-	if in != nil {
-		return in
-	}
-	return make(map[string]FactRevision)
-}
-
-func defaultEntityRevisions(in map[string]EntityRevision) map[string]EntityRevision {
-	if in != nil {
-		return in
-	}
-	return make(map[string]EntityRevision)
-}
-
-func defaultMigrationWatermarks(in map[string]MigrationWatermark) map[string]MigrationWatermark {
-	if in != nil {
-		return in
-	}
-	return make(map[string]MigrationWatermark)
+	return make(map[K]V)
 }

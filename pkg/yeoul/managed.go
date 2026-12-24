@@ -299,50 +299,60 @@ func (m *managedEngine) IngestEpisode(ctx context.Context, input EpisodeInput) (
 		}, nil)
 	}
 
-	ids := append([]string{input.ID}, resolvedEpisodeSourceIDs(input)...)
-	rows, err := m.fetchGlobalIDRecords(ctx, ids...)
-	if err != nil {
-		return nil, err
-	}
-	eng, versions, err := m.hydrateRecords(rows)
-	if err != nil {
-		return nil, err
-	}
-	res, err := eng.IngestEpisode(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	ep := eng.episodes[res.EpisodeID]
-	if err := validateManagedEpisodePayload(ep); err != nil {
-		return nil, err
-	}
-	var writes []rhizastore.RecordWrite
-	if src, ok := eng.sources[ep.SourceID]; ok {
-		rec, err := encodeManagedRecord("Source", src.ID, src)
+	var out *EpisodeResult
+	err := m.withCASRetry(ctx, func() error {
+		ids := append([]string{input.ID}, resolvedEpisodeSourceIDs(input)...)
+		rows, err := m.fetchGlobalIDRecords(ctx, ids...)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		var srcVer *uint64
-		if _, existed := versions["Source\x00"+src.ID]; !existed {
-			srcVer = uint64Ptr(0)
+		eng, versions, err := m.hydrateRecords(rows)
+		if err != nil {
+			return err
 		}
-		writes = append(writes, rhizastore.RecordWrite{Record: rec, ExpectedVersion: srcVer})
-	}
-	epRec, err := encodeManagedRecord("Episode", ep.ID, ep)
+		res, err := eng.IngestEpisode(ctx, input)
+		if err != nil {
+			return err
+		}
+		ep := eng.episodes[res.EpisodeID]
+		if err := validateManagedEpisodePayload(ep); err != nil {
+			return err
+		}
+		var writes []rhizastore.RecordWrite
+		if src, ok := eng.sources[ep.SourceID]; ok {
+			if _, existed := versions["Source\x00"+src.ID]; !existed {
+				rec, err := encodeManagedRecord("Source", src.ID, src)
+				if err != nil {
+					return err
+				}
+				writes = append(writes, rhizastore.RecordWrite{Record: rec, ExpectedVersion: uint64Ptr(0)})
+			}
+		}
+		if res.Created {
+			epRec, err := encodeManagedRecord("Episode", ep.ID, ep)
+			if err != nil {
+				return err
+			}
+			var epVer *uint64
+			if input.ID != "" {
+				epVer = uint64Ptr(0)
+			}
+			writes = append(writes, rhizastore.RecordWrite{Record: epRec, ExpectedVersion: epVer})
+		}
+		if len(writes) == 0 {
+			out = res
+			return nil
+		}
+		if err := m.backend.WriteRecords(ctx, newManagedRandomID("req"), writes); err != nil {
+			return mapManagedWriteError(err)
+		}
+		out = res
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	var epVer *uint64
-	if input.ID != "" {
-		if _, existed := versions["Episode\x00"+ep.ID]; !existed {
-			epVer = uint64Ptr(0)
-		}
-	}
-	writes = append(writes, rhizastore.RecordWrite{Record: epRec, ExpectedVersion: epVer})
-	if err := m.backend.WriteRecords(ctx, newManagedRandomID("req"), writes); err != nil {
-		return nil, mapManagedWriteError(err)
-	}
-	return res, nil
+	return out, nil
 }
 
 func (m *managedEngine) IngestBatch(ctx context.Context, input BatchInput) (*BatchResult, error) {
@@ -574,11 +584,13 @@ func (m *managedEngine) UpsertEntity(ctx context.Context, input EntityInput) (*E
 	var out *Entity
 	err := m.withCASRetry(ctx, func() error {
 		derivedID := ""
+		legacyID := ""
 		if input.ID == "" && input.Type != "" && (input.StableKey != "" || input.CanonicalName != "") {
 			identityCanonical := firstNonEmpty(input.StableKey, input.CanonicalName)
 			derivedID = EntityID(input.Namespace, input.Type, identityCanonical)
+			legacyID = legacyEntityID(input.Namespace, input.Type, identityCanonical)
 		}
-		rows, err := m.fetchGlobalIDRecords(ctx, input.ID, derivedID)
+		rows, err := m.fetchGlobalIDRecords(ctx, input.ID, derivedID, legacyID)
 		if err != nil {
 			return err
 		}
@@ -734,7 +746,9 @@ func (m *managedEngine) SupersedeFact(ctx context.Context, factID string, input 
 	if factID == "" {
 		return nil, errorf(ErrInputInvalid, "fact_id is required", nil, nil)
 	}
-	if err := rejectSecretFields(append(factSecretFields(input), textSecretFields("fact.supporting_episode_ids", input.SupportingEpisodeIDs)...)); err != nil {
+	secretFields := append(factSecretFields(input), textSecretFields("fact.supporting_episode_ids", input.SupportingEpisodeIDs)...)
+	secretFields = append(secretFields, reasonSecretField("supersede.reason", reason)...)
+	if err := rejectSecretFields(secretFields); err != nil {
 		return nil, err
 	}
 
@@ -811,6 +825,9 @@ func (m *managedEngine) RetractFact(ctx context.Context, factID string, reason s
 	if factID == "" {
 		return nil, errorf(ErrInputInvalid, "fact_id is required", nil, nil)
 	}
+	if err := rejectSecretFields(reasonSecretField("retract.reason", reason)); err != nil {
+		return nil, err
+	}
 
 	var out *RetractFactResult
 	err := m.withCASRetry(ctx, func() error {
@@ -830,9 +847,14 @@ func (m *managedEngine) RetractFact(ctx context.Context, factID string, reason s
 		for id := range eng.factRevisions {
 			prevRevs[id] = struct{}{}
 		}
+		wasRetracted := eng.facts[factID].Status == factStatusRetracted
 		res, err := eng.RetractFact(ctx, factID, reason)
 		if err != nil {
 			return err
+		}
+		if wasRetracted && len(eng.factRevisions) == len(prevRevs) {
+			out = res
+			return nil
 		}
 		fact := eng.facts[factID]
 		factRec, err := encodeManagedRecord("Fact", factID, fact)

@@ -279,15 +279,10 @@ func serve(ctx context.Context, opts options, engine yeoul.Engine, listener net.
 	if err != nil {
 		return fmt.Errorf("inspect listener address: %w", err)
 	}
-	server := &http.Server{
-		Addr:              opts.listen,
-		Handler:           httpapi.NewHandler(engine, httpapi.Config{BearerToken: opts.token, RequireAuth: opts.token != "", LoopbackOnly: opts.loopback, ListenPort: port}),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    1 << 20,
-	}
+	server := newHTTPServer(
+		httpapi.NewHandler(engine, httpapi.Config{BearerToken: opts.token, RequireAuth: opts.token != "", LoopbackOnly: opts.loopback, ListenPort: port}),
+		opts.listen,
+	)
 	serveResult := make(chan error, 1)
 	go func() { serveResult <- server.Serve(listener) }()
 
@@ -309,5 +304,17 @@ func serve(ctx context.Context, opts options, engine yeoul.Engine, listener net.
 			return fmt.Errorf("serve HTTP: %w", serveErr)
 		}
 		return nil
+	}
+}
+
+func newHTTPServer(handler http.Handler, address string) *http.Server {
+	return &http.Server{
+		Addr:              address,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 }

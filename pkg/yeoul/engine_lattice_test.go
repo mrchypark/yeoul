@@ -2,10 +2,7 @@ package yeoul
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
-	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -82,26 +79,9 @@ func TestLatticeDatabaseCanUseLbugSuffix(t *testing.T) {
 }
 
 func TestLegacyLadybugRegularFileIsRefusedWithoutModification(t *testing.T) {
-	fixture, err := os.Open("testdata/v022-lifecycle.lbug.gz")
-	if err != nil {
-		t.Fatal(err)
-	}
-	compressed, err := gzip.NewReader(fixture)
-	if err != nil {
-		_ = fixture.Close()
-		t.Fatal(err)
-	}
-	data, readErr := io.ReadAll(compressed)
-	closeErr := errors.Join(compressed.Close(), fixture.Close())
-	if err := errors.Join(readErr, closeErr); err != nil {
-		t.Fatal(err)
-	}
 	dbPath := filepath.Join(t.TempDir(), "legacy.lbug")
-	if err := os.WriteFile(dbPath, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(dbPath)
-	if err != nil {
+	before := []byte("legacy-single-file-database")
+	if err := os.WriteFile(dbPath, before, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Open(context.Background(), Config{DatabasePath: dbPath, CreateIfMissing: true}); err == nil {

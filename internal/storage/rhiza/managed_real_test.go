@@ -78,6 +78,19 @@ func TestManagedBackendRealRhizaCypherAtomicityAndQueries(t *testing.T) {
 		t.Fatalf("ent-2 leaked on failed partial CAS: found=%v err=%v", found, err)
 	}
 
+	// 2b. Pre-flight conflict guard: condUpdate(ent-1, &1) + conflicting condCreate(ent-1, &0)
+	// must be rejected before mutating ent-1.
+	err = backend.WriteRecords(ctx, "req-conflict-reverse", []RecordWrite{
+		{Record: ent1Updated, ExpectedVersion: uint64Ptr(1)},
+		{Record: ent1, ExpectedVersion: uint64Ptr(0)},
+	})
+	if !errors.Is(err, ErrCASConflict) {
+		t.Fatalf("reverse partial CAS conflict error = %v, want ErrCASConflict", err)
+	}
+	if gotAfter, foundAfter, err := backend.GetRecord(ctx, "Entity", "ent-1"); err != nil || !foundAfter || gotAfter.Version != 1 || gotAfter.Payload != ent1.Payload {
+		t.Fatalf("ent-1 mutated on failed reverse partial CAS: got=%+v found=%v err=%v", gotAfter, foundAfter, err)
+	}
+
 	// 3. Valid multi-record CAS: condCreate(ent-2, &0) + condUpdate(ent-1, &1) + uncond(rev-1).
 	rev1 := Record{Kind: "EntityRevision", ID: "rev-1", Payload: `{"id":"rev-1"}`}
 	err = backend.WriteRecords(ctx, "req-2", []RecordWrite{

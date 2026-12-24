@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"net"
@@ -50,7 +48,7 @@ func runManagedWith(ctx context.Context, opts options, openers managedOpeners) e
 	}
 	token := os.Getenv("YEOUL_HTTP_TOKEN")
 	if token != "" && profile.Guarded {
-		if strings.TrimSpace(token) != token || tokensEqual(token, profile.AdminToken) {
+		if strings.TrimSpace(token) != token || httpapi.TokensEqual(token, profile.AdminToken) {
 			return errors.New("YEOUL_HTTP_TOKEN in guarded mode must be trimmed and distinct from Storage.admin_token")
 		}
 	}
@@ -117,6 +115,7 @@ func newManagedRuntime(backend managedBackend, token string, engine yeoul.Engine
 			BearerToken: token,
 			RequireAuth: token != "",
 			ListenPort:  listenPort,
+			ReadyCheck:  backend.Ready,
 		})
 	}
 	return r
@@ -217,7 +216,7 @@ func (r *managedRuntime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 func (r *managedRuntime) serveAPIReady(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if r.token != "" && !bearerAuthorized(req, r.token) {
+	if r.token != "" && !httpapi.VerifyBearerToken(req, r.token) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -261,24 +260,6 @@ func (r *managedRuntime) serveHealthReady(w http.ResponseWriter, req *http.Reque
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func tokensEqual(a, b string) bool {
-	aHash := sha256.Sum256([]byte(a))
-	bHash := sha256.Sum256([]byte(b))
-	return subtle.ConstantTimeCompare(aHash[:], bHash[:]) == 1
-}
-
-func bearerAuthorized(req *http.Request, token string) bool {
-	if token == "" {
-		return false
-	}
-	parts := strings.SplitN(req.Header.Get("Authorization"), " ", 2)
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		return false
-	}
-	provided := strings.TrimLeft(parts[1], " ")
-	return tokensEqual(provided, token)
-}
-
 var gracefulDrainDelay = 5 * time.Second
 
 type managedServeOutcome struct {
@@ -287,8 +268,8 @@ type managedServeOutcome struct {
 }
 
 func serveManaged(ctx context.Context, runtime *managedRuntime, apiListener, healthListener net.Listener) error {
-	apiServer := managedHTTPServer(runtime, apiListener.Addr().String())
-	healthServer := managedHTTPServer(http.HandlerFunc(runtime.ServeHealthHTTP), healthListener.Addr().String())
+	apiServer := newHTTPServer(runtime, apiListener.Addr().String())
+	healthServer := newHTTPServer(http.HandlerFunc(runtime.ServeHealthHTTP), healthListener.Addr().String())
 	outcomes := make(chan managedServeOutcome, 2)
 	go func() {
 		outcomes <- managedServeOutcome{name: "HTTP", err: apiServer.Serve(apiListener)}
@@ -361,16 +342,4 @@ func serveManaged(ctx context.Context, runtime *managedRuntime, apiListener, hea
 		}
 	}
 	return errors.Join(serveErr, shutdownErr, runtime.close())
-}
-
-func managedHTTPServer(handler http.Handler, address string) *http.Server {
-	return &http.Server{
-		Addr:              address,
-		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    1 << 20,
-	}
 }

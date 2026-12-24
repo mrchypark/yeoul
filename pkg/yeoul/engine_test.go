@@ -1583,13 +1583,13 @@ func (s *countingStore) Load() (*persistedState, error) {
 	if state.Version == 0 {
 		state = emptyPersistedState()
 	}
-	state.Sources = defaultSources(state.Sources)
-	state.Episodes = defaultEpisodes(state.Episodes)
-	state.Entities = defaultEntities(state.Entities)
-	state.Facts = defaultFacts(state.Facts)
-	state.FactRevisions = defaultFactRevisions(state.FactRevisions)
-	state.EntityRevisions = defaultEntityRevisions(state.EntityRevisions)
-	state.MigrationWatermarks = defaultMigrationWatermarks(state.MigrationWatermarks)
+	state.Sources = defaultMap(state.Sources)
+	state.Episodes = defaultMap(state.Episodes)
+	state.Entities = defaultMap(state.Entities)
+	state.Facts = defaultMap(state.Facts)
+	state.FactRevisions = defaultMap(state.FactRevisions)
+	state.EntityRevisions = defaultMap(state.EntityRevisions)
+	state.MigrationWatermarks = defaultMap(state.MigrationWatermarks)
 	return &state, nil
 }
 

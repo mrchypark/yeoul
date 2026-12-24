@@ -3,7 +3,6 @@ package yeoul
 import (
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -183,7 +182,7 @@ func (s *rhizaStore) Load() (*persistedState, error) {
 	metaFound := false
 	seen := make(map[string]struct{}, len(rows))
 	for _, row := range rows {
-		wantKey := row.Kind + ":" + base64.RawURLEncoding.EncodeToString([]byte(row.ID))
+		wantKey := rhizastore.EncodeRecordKey(row.Kind, row.ID)
 		if row.Key != wantKey {
 			return nil, errorf(ErrStorageFailed, "validate Rhiza graph state", map[string]any{"database_path": s.cfg.DatabasePath}, fmt.Errorf("Rhiza record key %q does not match kind and ID", row.Key))
 		}
@@ -323,7 +322,7 @@ func (s *rhizaStore) Save(state persistedState) error {
 	rows := make([]rhizastore.Record, 0, len(delta))
 	for composite, update := range delta {
 		kind, id := splitLatticeKey(composite)
-		key := kind + ":" + base64.RawURLEncoding.EncodeToString([]byte(id))
+		key := rhizastore.EncodeRecordKey(kind, id)
 		rows = append(rows, rhizastore.Record{Key: key, Kind: kind, ID: id, Payload: update.payload, SearchText: update.searchText, Deleted: !update.present})
 	}
 	requestID, err := newRhizaRequestID()
