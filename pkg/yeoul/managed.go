@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -32,11 +33,35 @@ func OpenManaged(ctx context.Context, backend rhizastore.Backend) (Engine, error
 	if backend == nil {
 		return nil, errors.New("managed Rhiza backend is required")
 	}
-	return &managedEngine{backend: backend}, nil
+	m := &managedEngine{backend: backend}
+	if watcher, ok := backend.(interface {
+		WatchTip() (<-chan uint64, func(), error)
+	}); ok {
+		if tipCh, cancel, err := watcher.WatchTip(); err == nil && tipCh != nil && cancel != nil {
+			m.cacheEnabled = true
+			m.cancelWatch = cancel
+			m.watchWG.Add(1)
+			go func() {
+				defer m.watchWG.Done()
+				for range tipCh {
+					m.invalidateCache()
+				}
+			}()
+		}
+	}
+	return m, nil
 }
 
 type managedEngine struct {
-	backend rhizastore.Backend
+	backend      rhizastore.Backend
+	cacheEnabled bool
+	cacheMu      sync.RWMutex
+	cached       *engine
+	cacheValid   bool
+	cacheGen     uint64
+	closeOnce    sync.Once
+	cancelWatch  func()
+	watchWG      sync.WaitGroup
 }
 
 var (
@@ -44,7 +69,41 @@ var (
 	_ Snapshotter = (*managedEngine)(nil)
 )
 
-func (m *managedEngine) Close(context.Context) error { return nil }
+func (m *managedEngine) Close(context.Context) error {
+	m.closeOnce.Do(func() {
+		if m.cancelWatch != nil {
+			m.cancelWatch()
+			m.watchWG.Wait()
+		}
+		m.invalidateCache()
+	})
+	return nil
+}
+
+// WatchTip subscribes to zero-consensus local apply wakeups from the managed Rhiza backend.
+func (m *managedEngine) WatchTip() (<-chan uint64, func(), error) {
+	watcher, ok := m.backend.(interface {
+		WatchTip() (<-chan uint64, func(), error)
+	})
+	if !ok {
+		return nil, nil, errorf(ErrNotSupported, "watch tip is not available on this managed backend", nil, nil)
+	}
+	return watcher.WatchTip()
+}
+
+func (m *managedEngine) invalidateCache() {
+	m.cacheMu.Lock()
+	m.cacheValid = false
+	m.cached = nil
+	m.cacheGen++
+	m.cacheMu.Unlock()
+}
+
+func (m *managedEngine) writeRecords(ctx context.Context, reqID string, writes []rhizastore.RecordWrite) error {
+	err := m.backend.WriteRecords(ctx, reqID, writes)
+	m.invalidateCache()
+	return err
+}
 
 func newManagedRandomID(prefix string) string {
 	seq := managedIDSeq.Add(1)
@@ -108,6 +167,32 @@ func (m *managedEngine) hydrateRecords(records []rhizastore.Record) (*engine, ma
 func (m *managedEngine) hydrateKinds(ctx context.Context, kinds []string) (*engine, map[string]uint64, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
+	}
+	if m.cacheEnabled {
+		m.cacheMu.RLock()
+		if m.cacheValid && m.cached != nil {
+			eng := m.cached
+			m.cacheMu.RUnlock()
+			return eng, nil, nil
+		}
+		gen := m.cacheGen
+		m.cacheMu.RUnlock()
+
+		rows, err := m.backend.ListRecords(ctx, nil)
+		if err != nil {
+			return nil, nil, errorf(ErrStorageFailed, "list managed Rhiza records", nil, err)
+		}
+		eng, versions, err := m.hydrateRecords(rows)
+		if err != nil {
+			return nil, nil, err
+		}
+		m.cacheMu.Lock()
+		if m.cacheGen == gen {
+			m.cached = eng
+			m.cacheValid = true
+		}
+		m.cacheMu.Unlock()
+		return eng, versions, nil
 	}
 	rows, err := m.backend.ListRecords(ctx, kinds)
 	if err != nil {
@@ -246,7 +331,7 @@ func (m *managedEngine) writeChunked(ctx context.Context, writes []rhizastore.Re
 			return nil
 		}
 		reqID := newManagedRandomID("req")
-		if err := m.backend.WriteRecords(ctx, reqID, chunk); err != nil {
+		if err := m.writeRecords(ctx, reqID, chunk); err != nil {
 			return mapManagedWriteError(err)
 		}
 		chunk = nil
@@ -343,7 +428,7 @@ func (m *managedEngine) IngestEpisode(ctx context.Context, input EpisodeInput) (
 			out = res
 			return nil
 		}
-		if err := m.backend.WriteRecords(ctx, newManagedRandomID("req"), writes); err != nil {
+		if err := m.writeRecords(ctx, newManagedRandomID("req"), writes); err != nil {
 			return mapManagedWriteError(err)
 		}
 		out = res
@@ -550,7 +635,7 @@ func (m *managedEngine) IngestBatch(ctx context.Context, input BatchInput) (*Bat
 			return err
 		}
 		if cmdBytes <= rhizastore.MaxGraphCommandBytes {
-			if err := m.backend.WriteRecords(ctx, newManagedRandomID("req"), allWrites); err != nil {
+			if err := m.writeRecords(ctx, newManagedRandomID("req"), allWrites); err != nil {
 				return mapManagedWriteError(err)
 			}
 			result = res
@@ -622,7 +707,7 @@ func (m *managedEngine) UpsertEntity(ctx context.Context, input EntityInput) (*E
 			}
 			writes = append(writes, rhizastore.RecordWrite{Record: rec})
 		}
-		if err := m.backend.WriteRecords(ctx, newManagedRandomID("req"), writes); err != nil {
+		if err := m.writeRecords(ctx, newManagedRandomID("req"), writes); err != nil {
 			return mapManagedWriteError(err)
 		}
 		out = ent
@@ -730,7 +815,7 @@ func (m *managedEngine) AssertFact(ctx context.Context, input FactInput) (*Fact,
 				ExpectedVersion: uint64Ptr(slotVer),
 			})
 		}
-		if err := m.backend.WriteRecords(ctx, newManagedRandomID("req"), writes); err != nil {
+		if err := m.writeRecords(ctx, newManagedRandomID("req"), writes); err != nil {
 			return mapManagedWriteError(err)
 		}
 		out = fact
@@ -809,7 +894,7 @@ func (m *managedEngine) SupersedeFact(ctx context.Context, factID string, input 
 			}
 			writes = append(writes, rhizastore.RecordWrite{Record: rec})
 		}
-		if err := m.backend.WriteRecords(ctx, newManagedRandomID("req"), writes); err != nil {
+		if err := m.writeRecords(ctx, newManagedRandomID("req"), writes); err != nil {
 			return mapManagedWriteError(err)
 		}
 		out = res
@@ -872,7 +957,7 @@ func (m *managedEngine) RetractFact(ctx context.Context, factID string, reason s
 			}
 			writes = append(writes, rhizastore.RecordWrite{Record: revRec})
 		}
-		if err := m.backend.WriteRecords(ctx, newManagedRandomID("req"), writes); err != nil {
+		if err := m.writeRecords(ctx, newManagedRandomID("req"), writes); err != nil {
 			return mapManagedWriteError(err)
 		}
 		out = res

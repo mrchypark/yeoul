@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	engine "github.com/mrchypark/rhiza"
 	"github.com/mrchypark/rhiza/pkg/managedsql"
@@ -36,8 +37,9 @@ func (h *realLocalManagedHost) RecoverRequest(ctx context.Context, req engine.Re
 	return managedsql.RecoveryResult{Kind: req.Kind, RequestID: []byte(req.RequestID), Graph: graphResp}, nil
 }
 
-func (*realLocalManagedHost) Ready(context.Context) error { return nil }
-func (h *realLocalManagedHost) Close() error              { return h.db.Close() }
+func (*realLocalManagedHost) Ready(context.Context) error              { return nil }
+func (h *realLocalManagedHost) WatchTip() (<-chan uint64, func(), error) { return h.db.WatchTip() }
+func (h *realLocalManagedHost) Close() error                           { return h.db.Close() }
 
 func TestManagedBackendRealRhizaCypherAtomicityAndQueries(t *testing.T) {
 	ctx := context.Background()
@@ -139,5 +141,24 @@ func TestManagedBackendRealRhizaCypherAtomicityAndQueries(t *testing.T) {
 	hits, err := backend.Search(ctx, "alpha")
 	if err != nil || len(hits) != 1 || hits[0].ID != "ent-1" {
 		t.Fatalf("Search(alpha) = %+v, %v; want [ent-1]", hits, err)
+	}
+
+	// 6. WatchTip zero-consensus local apply wakeup (Rhiza v0.52+).
+	tipCh, cancelWatch, err := backend.WatchTip()
+	if err != nil {
+		t.Fatalf("WatchTip: %v", err)
+	}
+	defer cancelWatch()
+	ent3 := Record{Kind: "Entity", ID: "ent-3", Payload: `{"id":"ent-3"}`, SearchText: "watch"}
+	if err := backend.WriteRecords(ctx, "req-watch", []RecordWrite{{Record: ent3, ExpectedVersion: uint64Ptr(0)}}); err != nil {
+		t.Fatalf("create ent-3 for WatchTip: %v", err)
+	}
+	select {
+	case tip := <-tipCh:
+		if tip == 0 {
+			t.Fatal("WatchTip returned zero tip after committed write")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for WatchTip wakeup after WriteRecords")
 	}
 }

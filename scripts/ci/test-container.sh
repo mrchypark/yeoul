@@ -32,7 +32,7 @@ cleanup() {
 		rm "$backup_config" || { printf '%s\n' 'failed to remove smoke backup config during cleanup' >&2; status=1; }
 	fi
 	if [ -f "$tmpdir/ca-certificates.crt" ]; then
-		rm "$tmpdir/ca-certificates.crt" || { printf '%s\n' 'failed to remove CA bundle during cleanup' >&2; status=1; }
+		rm -f "$tmpdir/ca-certificates.crt" || { printf '%s\n' 'failed to remove CA bundle during cleanup' >&2; status=1; }
 	fi
 	rmdir "$tmpdir" || { printf '%s\n' 'failed to remove smoke temporary directory' >&2; status=1; }
 	exit "$status"

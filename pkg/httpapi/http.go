@@ -33,6 +33,9 @@ type Config struct {
 	// to an Engine sentinel lookup when nil). Any non-nil error returns 503 with a
 	// generic message so internal storage errors are never exposed.
 	ReadyCheck func(context.Context) error
+	// WatchTip optionally enables GET /v1/events Server-Sent Events streaming
+	// using Rhiza's zero-consensus local apply wakeups.
+	WatchTip func() (<-chan uint64, func(), error)
 }
 
 type apiError struct {
@@ -116,6 +119,10 @@ func (h *handler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet && path == "/v1/schema" {
 		h.writeData(w, requestID, "", http.StatusOK, map[string]string{"api_version": "v1"})
+		return
+	}
+	if r.Method == http.MethodGet && path == "/v1/events" {
+		h.serveEvents(w, r, requestID)
 		return
 	}
 	if r.Method == http.MethodGet && strings.HasPrefix(path, "/v1/") {
@@ -658,6 +665,47 @@ func VerifyBearerToken(req *http.Request, token string) bool {
 
 func (h *handler) authorized(r *http.Request) bool {
 	return VerifyBearerToken(r, h.cfg.BearerToken)
+}
+
+func (h *handler) serveEvents(w http.ResponseWriter, r *http.Request, requestID string) {
+	if h.cfg.WatchTip == nil {
+		h.writeError(w, requestID, "unsupported", "event streaming is not enabled", nil, http.StatusNotImplemented)
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		h.writeError(w, requestID, "unsupported", "streaming is not supported", nil, http.StatusNotImplemented)
+		return
+	}
+	tipCh, cancel, err := h.cfg.WatchTip()
+	if err != nil {
+		h.writeCoreError(w, requestID, "", err)
+		return
+	}
+	defer cancel()
+
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, ": connected\n\n")
+	flusher.Flush()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case tip, ok := <-tipCh:
+			if !ok {
+				return
+			}
+			if _, err := fmt.Fprintf(w, "event: tip\ndata: {\"tip\":%d}\n\n", tip); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
 }
 
 func (h *handler) writeCoreError(w http.ResponseWriter, requestID, spaceID string, err error) {

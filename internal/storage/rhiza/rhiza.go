@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	engine "github.com/mrchypark/rhiza"
 )
@@ -55,7 +56,20 @@ func Open(dataDir string, backups ...*ObjectStoreConfig) (*DB, error) {
 		config.ObjStoreAzureStorageAccount = backup.AzureStorageAccount
 		config.ObjStoreAzureStorageAccountKey = backup.AzureStorageAccountKey
 		config.ObjStoreAzureConnectionString = backup.AzureConnectionString
-		config.ObjStoreDurability = engine.ObjectStoreDurabilityBeforeAck
+		switch backup.Durability {
+		case "", "before-ack":
+			config.ObjStoreDurability = engine.ObjectStoreDurabilityBeforeAck
+		case "async":
+			config.ObjStoreDurability = engine.ObjectStoreDurabilityAsync
+		default:
+			return nil, fmt.Errorf("unsupported Rhiza object-store durability %q", backup.Durability)
+		}
+		if backup.CheckpointRetainCount > 0 {
+			config.CheckpointRetainCount = backup.CheckpointRetainCount
+		}
+		if backup.GCGracePeriodSeconds > 0 {
+			config.ObjStoreGCGracePeriod = time.Duration(backup.GCGracePeriodSeconds) * time.Second
+		}
 	}
 	db, err := engine.Open(context.Background(), config)
 	if err != nil {
@@ -203,4 +217,14 @@ func (db *DB) Search(ctx context.Context, query string) ([]Record, error) {
 		return nil, err
 	}
 	return ParseSearchRows(result.Rows)
+}
+
+// WatchTip subscribes to zero-consensus local apply wakeups from Rhiza.
+func (db *DB) WatchTip() (<-chan uint64, func(), error) {
+	return db.db.WatchTip()
+}
+
+// ObjectStoreStats returns Rhiza's local object-store backup statistics when enabled.
+func (db *DB) ObjectStoreStats() (engine.ObjectStoreStats, bool) {
+	return db.db.ObjectStoreStats()
 }

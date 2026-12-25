@@ -28,4 +28,10 @@ type RhizaBackupConfig struct {
 	AzureStorageAccount    string
 	AzureStorageAccountKey string
 	AzureConnectionString  string
+	// Durability selects "before-ack" (default) or "async" for local Rhiza backup.
+	Durability string
+	// CheckpointRetainCount sets how many local backup snapshots Rhiza retains (0 uses Rhiza default).
+	CheckpointRetainCount int
+	// GCGracePeriodSeconds delays collection of obsolete local backup objects (0 uses Rhiza default).
+	GCGracePeriodSeconds int
 }
