@@ -89,6 +89,9 @@ func newRhizaStore(cfg Config) (stateStore, error) {
 			AzureStorageAccount:    cfg.RhizaBackup.AzureStorageAccount,
 			AzureStorageAccountKey: cfg.RhizaBackup.AzureStorageAccountKey,
 			AzureConnectionString:  cfg.RhizaBackup.AzureConnectionString,
+			Durability:             cfg.RhizaBackup.Durability,
+			CheckpointRetainCount:  cfg.RhizaBackup.CheckpointRetainCount,
+			GCGracePeriodSeconds:   cfg.RhizaBackup.GCGracePeriodSeconds,
 		}
 	}
 	db, err := rhizastore.Open(cfg.DatabasePath, backup)
@@ -374,6 +377,13 @@ func (s *rhizaStore) Close() error {
 		return nil
 	}
 	return s.db.Close()
+}
+
+func (s *rhizaStore) WatchTip() (<-chan uint64, func(), error) {
+	if s == nil || s.db == nil {
+		return nil, nil, errorf(ErrStorageFailed, "Rhiza database is closed", nil, nil)
+	}
+	return s.db.WatchTip()
 }
 
 func rhizaDatabaseHasEvidence(databasePath string) bool {

@@ -111,12 +111,18 @@ func newManagedRuntime(backend managedBackend, token string, engine yeoul.Engine
 		engine:  engine,
 	}
 	r.newHandler = func(engine yeoul.Engine) http.Handler {
-		return httpapi.NewHandler(engine, httpapi.Config{
+		cfg := httpapi.Config{
 			BearerToken: token,
 			RequireAuth: token != "",
 			ListenPort:  listenPort,
 			ReadyCheck:  backend.Ready,
-		})
+		}
+		if watcher, ok := backend.(interface {
+			WatchTip() (<-chan uint64, func(), error)
+		}); ok {
+			cfg.WatchTip = watcher.WatchTip
+		}
+		return httpapi.NewHandler(engine, cfg)
 	}
 	return r
 }

@@ -273,6 +273,20 @@ func (b *managedBackend) Search(ctx context.Context, query string) ([]Record, er
 
 func (b *managedBackend) Ready(ctx context.Context) error { return b.host.Ready(ctx) }
 
+// WatchTip subscribes to zero-consensus local apply wakeups from the managed Rhiza host.
+func (b *managedBackend) WatchTip() (<-chan uint64, func(), error) {
+	if b == nil || b.host == nil {
+		return nil, nil, errors.New("managed Rhiza backend unavailable")
+	}
+	watcher, ok := b.host.(interface {
+		WatchTip() (<-chan uint64, func(), error)
+	})
+	if !ok {
+		return nil, nil, errors.New("managed Rhiza WatchTip unavailable")
+	}
+	return watcher.WatchTip()
+}
+
 func (b *managedBackend) Close() error {
 	if b == nil {
 		return nil

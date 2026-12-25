@@ -19,3 +19,5 @@ func (*DB) Apply(context.Context, string, []Record) error { return ErrUnsupporte
 func (*DB) Records(context.Context) ([]Record, error) { return nil, ErrUnsupported }
 
 func (*DB) Search(context.Context, string) ([]Record, error) { return nil, ErrUnsupported }
+
+func (*DB) WatchTip() (<-chan uint64, func(), error) { return nil, nil, ErrUnsupported }

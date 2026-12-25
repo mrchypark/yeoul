@@ -589,3 +589,37 @@ func TestDefaultStorageHTTPPersistence(t *testing.T) {
 		t.Fatalf("reopened get status/body = %d %s", got.Code, got.Body.String())
 	}
 }
+
+func TestEventsSSE(t *testing.T) {
+	eng := testEngine(t)
+
+	// Without WatchTip configured, /v1/events returns 501.
+	unconfigured := request(NewHandler(eng, Config{}), http.MethodGet, "http://example.test/v1/events", "")
+	if unconfigured.Code != http.StatusNotImplemented {
+		t.Fatalf("unconfigured /v1/events status = %d, want 501", unconfigured.Code)
+	}
+
+	// With WatchTip configured, /v1/events streams tip updates as SSE.
+	tipCh := make(chan uint64, 2)
+	tipCh <- 7
+	close(tipCh)
+	cancelled := false
+	handler := NewHandler(eng, Config{
+		WatchTip: func() (<-chan uint64, func(), error) {
+			return tipCh, func() { cancelled = true }, nil
+		},
+	})
+	rec := request(handler, http.MethodGet, "http://example.test/v1/events", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/v1/events status = %d, want 200", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		t.Fatalf("Content-Type = %q, want text/event-stream", ct)
+	}
+	if !strings.Contains(rec.Body.String(), ": connected\n\n") || !strings.Contains(rec.Body.String(), "event: tip\ndata: {\"tip\":7}\n\n") {
+		t.Fatalf("unexpected SSE body: %q", rec.Body.String())
+	}
+	if !cancelled {
+		t.Fatal("WatchTip cancel func was not called on stream exit")
+	}
+}

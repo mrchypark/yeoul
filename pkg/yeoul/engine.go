@@ -153,6 +153,17 @@ func (e *engine) Close(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// WatchTip subscribes to zero-consensus local apply wakeups when backed by Rhiza.
+func (e *engine) WatchTip() (<-chan uint64, func(), error) {
+	watcher, ok := e.store.(interface {
+		WatchTip() (<-chan uint64, func(), error)
+	})
+	if !ok {
+		return nil, nil, errorf(ErrNotSupported, "watch tip is only supported on Rhiza storage", nil, nil)
+	}
+	return watcher.WatchTip()
+}
+
 func (e *engine) Snapshot(ctx context.Context) (*DatabaseSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

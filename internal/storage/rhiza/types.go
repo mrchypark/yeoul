@@ -59,6 +59,9 @@ type ObjectStoreConfig struct {
 	ServiceAccount                              string
 	AzureStorageAccount, AzureStorageAccountKey string
 	AzureConnectionString                       string
+	Durability                                  string
+	CheckpointRetainCount                       int
+	GCGracePeriodSeconds                        int
 }
 
 type MutationTooLargeError struct{ EncodedBytes, Limit int }

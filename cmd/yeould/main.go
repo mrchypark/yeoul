@@ -248,7 +248,7 @@ func readRhizaBackupConfig(path string) (*yeoul.RhizaBackupConfig, error) {
 	}
 	for name := range fields {
 		switch name {
-		case "Provider", "Endpoint", "Bucket", "Prefix", "Region", "Insecure", "AccessKey", "SecretKey", "SessionToken", "GCSServiceAccount", "AzureStorageAccount", "AzureStorageAccountKey", "AzureConnectionString":
+		case "Provider", "Endpoint", "Bucket", "Prefix", "Region", "Insecure", "AccessKey", "SecretKey", "SessionToken", "GCSServiceAccount", "AzureStorageAccount", "AzureStorageAccountKey", "AzureConnectionString", "Durability", "CheckpointRetainCount", "GCGracePeriodSeconds":
 		default:
 			return nil, fmt.Errorf("Rhiza backup config contains unknown or non-canonical field %q", name)
 		}
@@ -279,10 +279,18 @@ func serve(ctx context.Context, opts options, engine yeoul.Engine, listener net.
 	if err != nil {
 		return fmt.Errorf("inspect listener address: %w", err)
 	}
-	server := newHTTPServer(
-		httpapi.NewHandler(engine, httpapi.Config{BearerToken: opts.token, RequireAuth: opts.token != "", LoopbackOnly: opts.loopback, ListenPort: port}),
-		opts.listen,
-	)
+	cfg := httpapi.Config{
+		BearerToken:  opts.token,
+		RequireAuth:  opts.token != "",
+		LoopbackOnly: opts.loopback,
+		ListenPort:   port,
+	}
+	if watcher, ok := engine.(interface {
+		WatchTip() (<-chan uint64, func(), error)
+	}); ok {
+		cfg.WatchTip = watcher.WatchTip
+	}
+	server := newHTTPServer(httpapi.NewHandler(engine, cfg), opts.listen)
 	serveResult := make(chan error, 1)
 	go func() { serveResult <- server.Serve(listener) }()
 

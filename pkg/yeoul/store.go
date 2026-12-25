@@ -282,6 +282,16 @@ func (s *ownershipStore) FactCandidateReady() bool {
 	return ok && ready.FactCandidateReady()
 }
 
+func (s *ownershipStore) WatchTip() (<-chan uint64, func(), error) {
+	watcher, ok := s.stateStore.(interface {
+		WatchTip() (<-chan uint64, func(), error)
+	})
+	if !ok {
+		return nil, nil, errorf(ErrNotSupported, "watch tip is only supported on Rhiza storage", nil, nil)
+	}
+	return watcher.WatchTip()
+}
+
 // acquireOpenOwnership takes the ownership lock that an open holds for the
 // store's lifetime: shared for ordinary opens and exclusive for maintenance,
 // migration, or restore operations.
@@ -480,6 +490,17 @@ func validateRhizaBackupConfig(cfg Config) error {
 	}
 	if backup.Provider == "azure" && backup.AzureStorageAccountKey != "" && backup.AzureConnectionString != "" {
 		return errorf(ErrConfigInvalid, "Azure backup cannot configure both a storage account key and connection string", nil, nil)
+	}
+	switch backup.Durability {
+	case "", "before-ack", "async":
+	default:
+		return errorf(ErrConfigInvalid, "Rhiza backup durability must be before-ack or async", map[string]any{"durability": backup.Durability}, nil)
+	}
+	if backup.CheckpointRetainCount < 0 {
+		return errorf(ErrConfigInvalid, "Rhiza backup checkpoint_retain_count must be non-negative", nil, nil)
+	}
+	if backup.GCGracePeriodSeconds < 0 {
+		return errorf(ErrConfigInvalid, "Rhiza backup gc_grace_period_seconds must be non-negative", nil, nil)
 	}
 	return nil
 }

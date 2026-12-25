@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	rhizastore "github.com/mrchypark/yeoul/internal/storage/rhiza"
 )
@@ -417,5 +418,70 @@ func TestOpenManagedRepeatedWritesLifecycleAndFullTextSearch(t *testing.T) {
 	}
 	if len(sr.Hits) == 0 {
 		t.Fatalf("expected SearchModeFullText hit for quorum, got sr=%+v", sr)
+	}
+}
+
+type watchableManagedBackend struct {
+	*fakeManagedBackend
+	tipCh     chan uint64
+	listCalls int
+}
+
+func (b *watchableManagedBackend) ListRecords(ctx context.Context, kinds []string) ([]rhizastore.Record, error) {
+	b.listCalls++
+	return b.fakeManagedBackend.ListRecords(ctx, kinds)
+}
+
+func (b *watchableManagedBackend) WatchTip() (<-chan uint64, func(), error) {
+	return b.tipCh, func() { close(b.tipCh) }, nil
+}
+
+func TestManagedWatchTipReadCacheAndInvalidation(t *testing.T) {
+	ctx := context.Background()
+	wb := &watchableManagedBackend{
+		fakeManagedBackend: newFakeManagedBackend(),
+		tipCh:              make(chan uint64, 4),
+	}
+	eng, err := OpenManaged(ctx, wb)
+	if err != nil {
+		t.Fatalf("OpenManaged: %v", err)
+	}
+	defer func() { _ = eng.Close(ctx) }()
+
+	ent, err := eng.UpsertEntity(ctx, EntityInput{Namespace: "svc", Type: "Service", CanonicalName: "cache-svc"})
+	if err != nil {
+		t.Fatalf("UpsertEntity: %v", err)
+	}
+
+	// First LookupFacts populates cache (1 ListRecords call).
+	if _, err := eng.LookupFacts(ctx, FactLookupRequest{SubjectIDs: []string{ent.ID}}); err != nil {
+		t.Fatalf("first LookupFacts: %v", err)
+	}
+	if wb.listCalls != 1 {
+		t.Fatalf("listCalls after 1st lookup = %d, want 1", wb.listCalls)
+	}
+
+	// Second LookupFacts hits cache (still 1 ListRecords call).
+	if _, err := eng.LookupFacts(ctx, FactLookupRequest{SubjectIDs: []string{ent.ID}}); err != nil {
+		t.Fatalf("second LookupFacts: %v", err)
+	}
+	if wb.listCalls != 1 {
+		t.Fatalf("listCalls after cached lookup = %d, want 1", wb.listCalls)
+	}
+
+	// WatchTip notification invalidates cache, causing next read to re-list.
+	wb.tipCh <- 42
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, err := eng.LookupFacts(ctx, FactLookupRequest{SubjectIDs: []string{ent.ID}}); err != nil {
+			t.Fatalf("post-tip LookupFacts: %v", err)
+		}
+		if wb.listCalls >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("WatchTip did not invalidate managed read cache")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
