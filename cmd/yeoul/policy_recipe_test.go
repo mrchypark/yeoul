@@ -176,6 +176,10 @@ func TestApplySearchRecipeAcceptsAdvisoryHops(t *testing.T) {
 		t.Fatalf("expected entity_types to reach the request, got %#v", plain.Scope.EntityTypes)
 	}
 
+	if plain.Ranking == nil || plain.Ranking.GraphHops != 2 {
+		t.Fatalf("expected expand.hops=2 to wire Ranking.GraphHops, got %#v", plain.Ranking)
+	}
+
 	baseline := recipePack(map[string]policy.SearchRecipe{
 		"hopped": {Strategy: "neighborhood", Expand: map[string]any{"entity_types": []any{"Project"}}},
 	})
@@ -183,8 +187,8 @@ func TestApplySearchRecipeAcceptsAdvisoryHops(t *testing.T) {
 	if err != nil {
 		t.Fatalf("apply baseline recipe: %v", err)
 	}
-	if !reflect.DeepEqual(plain, without) {
-		t.Fatalf("advisory hops changed the request: with=%#v without=%#v", plain, without)
+	if without.Ranking != nil {
+		t.Fatalf("expected baseline without hops to leave Ranking nil, got %#v", without.Ranking)
 	}
 }
 
@@ -295,10 +299,35 @@ func TestValidatePackRejectsInertRecipeControls(t *testing.T) {
 		t.Fatal("expected inert recipe controls to invalidate the pack")
 	}
 	joined := strings.Join(result.Issues, "\n")
-	for _, want := range []string{"ranking weights"} {
+	for _, want := range []string{"unsupported ranking weight"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("expected issue containing %q in %q", want, joined)
 		}
+	}
+}
+
+func TestApplySearchRecipeRankingAndHops(t *testing.T) {
+	dir := t.TempDir()
+	writePolicyFile(t, dir+"/SKILL.md", "# Skill\n")
+	writePolicyFile(t, dir+"/ontology.yaml", "version: 1\n")
+	writePolicyFile(t, dir+"/episode_rules.yaml", "version: 1\n")
+	writePolicyFile(t, dir+"/search_recipes.yaml", "version: 1\nrecipes:\n  ranked:\n    strategy: hybrid\n    ranking:\n      recency_weight: 0.2\n      confidence_weight: 0.3\n      proof_count_weight: 0.1\n      mmr_lambda: 0.6\n    expand:\n      hops: 3\n")
+
+	pack, err := policy.LoadPack(dir)
+	if err != nil {
+		t.Fatalf("load pack: %v", err)
+	}
+	applied, err := applySearchRecipe(pack, "ranked", yeoul.SearchRequest{QueryText: "test"})
+	if err != nil {
+		t.Fatalf("applySearchRecipe: %v", err)
+	}
+	if applied.Ranking == nil {
+		t.Fatal("expected Ranking to be populated")
+	}
+	if applied.Ranking.RecencyWeight != 0.2 || applied.Ranking.ConfidenceWeight != 0.3 ||
+		applied.Ranking.ProofCountWeight != 0.1 || applied.Ranking.MMRLambda != 0.6 ||
+		applied.Ranking.Rerank != yeoul.SearchRerankMMR || applied.Ranking.GraphHops != 3 {
+		t.Fatalf("unexpected applied ranking: %+v", applied.Ranking)
 	}
 }
 

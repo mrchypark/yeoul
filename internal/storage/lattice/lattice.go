@@ -157,9 +157,10 @@ func (s *Store) SearchCandidates(ctx context.Context, query string, counts map[s
 		}
 		analyzer := ftsAnalyzerForQuery(query)
 		opts := latticedb.FTSSearchOptions{
-			Limit:    uint32(count),
-			Scoring:  latticedb.FTSScoringBM25,
-			Analyzer: analyzer,
+			Limit:         uint32(count),
+			Scoring:       latticedb.FTSScoringBM25,
+			Analyzer:      analyzer,
+			MaxQueryTerms: 16,
 		}
 		hits, err := s.db.FTSSearchIndexContext(ctx, index.Name, query, opts)
 		if errors.Is(err, latticedb.ErrResourceLimit) && analyzer == latticedb.FTSAnalyzerCJKBigram {
