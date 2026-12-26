@@ -58,6 +58,21 @@ type EntityResolveRequest struct {
 	// IncludeMarkedDuplicates is reserved for mutation guards that must detect
 	// an existing merge marker instead of treating it as absent.
 	IncludeMarkedDuplicates bool `json:"include_marked_duplicates,omitempty"`
+	// IncludeFuzzy enables entropy-gated, token/number-compatible trigram
+	// fuzzy matching with optional hub-damped co-occurrence scoring.
+	IncludeFuzzy bool `json:"include_fuzzy,omitempty"`
+	// FuzzyThreshold sets the minimum similarity score in (0, 1] for
+	// IncludeFuzzy (defaults to 0.75 when <= 0).
+	FuzzyThreshold float64 `json:"fuzzy_threshold,omitempty"`
+	// CooccurringEntityIDs optionally supplies known co-occurring entity IDs
+	// for hub-damped (1/sqrt(degree)) co-occurrence scoring during fuzzy resolution.
+	CooccurringEntityIDs []string `json:"cooccurring_entity_ids,omitempty"`
+}
+
+// FuzzyEntityMatch reports one fuzzy candidate entity and its similarity score.
+type FuzzyEntityMatch struct {
+	Entity Entity  `json:"entity"`
+	Score  float64 `json:"score"`
 }
 
 // EntityResolveResponse reports every entity that matches an identity tuple.
@@ -69,6 +84,9 @@ type EntityResolveResponse struct {
 	// Drifted is the subset of Matches that only matched after tolerating
 	// namespace/type or display-name drift.
 	Drifted []Entity `json:"drifted,omitempty"`
+	// FuzzyMatches are additional candidates discovered when IncludeFuzzy is
+	// enabled, ordered by Score descending then ID ascending.
+	FuzzyMatches []FuzzyEntityMatch `json:"fuzzy_matches,omitempty"`
 }
 
 // Snapshotter is implemented by engines that can expose a consistent database snapshot.

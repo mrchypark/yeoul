@@ -1067,7 +1067,8 @@ func (m *managedEngine) GetRecord(ctx context.Context, req GetRecordRequest) (*G
 }
 
 func (m *managedEngine) Search(ctx context.Context, req SearchRequest) (*SearchResponse, error) {
-	if req.Mode == SearchModeFullText && req.QueryText != "" {
+	needsFullGraph := req.Ranking != nil && (req.Ranking.Rerank == SearchRerankNodeDistance || req.Ranking.Rerank == SearchRerankEpisodeMentions)
+	if req.Mode == SearchModeFullText && req.QueryText != "" && !needsFullGraph {
 		candidates, err := m.backend.Search(ctx, req.QueryText)
 		if err != nil {
 			return nil, errorf(ErrStorageFailed, "query managed Rhiza fulltext index", nil, err)
@@ -1175,7 +1176,11 @@ func (m *managedEngine) Provenance(ctx context.Context, req ProvenanceRequest) (
 }
 
 func (m *managedEngine) ResolveEntity(ctx context.Context, req EntityResolveRequest) (*EntityResolveResponse, error) {
-	eng, _, err := m.hydrateKinds(ctx, []string{"Entity"})
+	kinds := []string{"Entity"}
+	if req.IncludeFuzzy && len(req.CooccurringEntityIDs) > 0 {
+		kinds = []string{"Entity", "Fact", "Episode"}
+	}
+	eng, _, err := m.hydrateKinds(ctx, kinds)
 	if err != nil {
 		return nil, err
 	}
