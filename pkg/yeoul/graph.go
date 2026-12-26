@@ -19,6 +19,9 @@ func (e *engine) LookupFacts(ctx context.Context, req FactLookupRequest) (*FactL
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err := validateScopeTags(req.Scope); err != nil {
+		return nil, err
+	}
 	offset, err := decodeCursor(req.Page.Cursor)
 	if err != nil {
 		return nil, err
@@ -182,6 +185,9 @@ func (e *engine) Neighborhood(ctx context.Context, req NeighborhoodRequest) (*Ne
 	if len(req.AnchorIDs) == 0 {
 		return nil, errorf(ErrInputInvalid, "anchor_ids is required", map[string]any{"field": "anchor_ids"}, nil)
 	}
+	if err := validateScopeTags(req.Scope); err != nil {
+		return nil, err
+	}
 
 	e.mu.RLock()
 	defer e.mu.RUnlock()
@@ -216,7 +222,7 @@ func (e *engine) Neighborhood(ctx context.Context, req NeighborhoodRequest) (*Ne
 
 	for _, entity := range e.entities {
 		entityRecord := e.entityVersionAt(entity, req.Temporal, index)
-		if entityRecord == nil || entityRecord.SpaceID != spaceID {
+		if entityRecord == nil || entityRecord.SpaceID != spaceID || !matchesScopeTags(entityRecord.Tags, req.Scope) {
 			continue
 		}
 		addNode(GraphNode{ID: entityRecord.ID, Type: "Entity", Label: entityRecord.CanonicalName})
@@ -234,6 +240,10 @@ func (e *engine) Neighborhood(ctx context.Context, req NeighborhoodRequest) (*Ne
 		addNode(GraphNode{ID: episode.ID, Type: "Episode", Label: episode.Kind})
 		if episode.SourceID != "" {
 			addEdge(GraphEdge{ID: compositeID("edge", "FROM_SOURCE", episode.ID, episode.SourceID), Type: "FROM_SOURCE", FromID: episode.ID, ToID: episode.SourceID})
+		}
+		for _, entityID := range episode.MentionedEntityIDs {
+			targetID := e.canonicalEntityIDAtLocked(entityID, req.Temporal, index)
+			addEdge(GraphEdge{ID: compositeID("edge", "MENTIONS", episode.ID, targetID), Type: "MENTIONS", FromID: episode.ID, ToID: targetID})
 		}
 	}
 	for _, fact := range e.facts {
@@ -398,6 +408,9 @@ func timelineEntryBefore(left, right timelineEntry, descending bool) bool {
 
 func (e *engine) Timeline(ctx context.Context, req TimelineRequest) (*TimelineResponse, error) {
 	_ = ctx
+	if err := validateScopeTags(req.Scope); err != nil {
+		return nil, err
+	}
 	offset, err := decodeCursor(req.Page.Cursor)
 	if err != nil {
 		return nil, err
@@ -424,7 +437,8 @@ func (e *engine) Timeline(ctx context.Context, req TimelineRequest) (*TimelineRe
 	}
 
 	for _, episode := range e.episodes {
-		if episode.SpaceID != spaceID || !e.episodeVisibleAt(episode, temporal) || !matchesScopeForEpisode(episode, req.Scope, e.sources) || !matchesAnchors(anchorIDs, episode.ID, episode.SourceID) {
+		mentioned := e.canonicalEntityIDsAtLocked(episode.MentionedEntityIDs, temporal, index)
+		if episode.SpaceID != spaceID || !e.episodeVisibleAt(episode, temporal) || !matchesScopeForEpisode(episode, req.Scope, e.sources) || !matchesAnchors(anchorIDs, append([]string{episode.ID, episode.SourceID}, mentioned...)...) {
 			continue
 		}
 		event := TimelineEvent{
@@ -772,7 +786,7 @@ func (e *engine) assembleIncludes(include Include, scope ScopeFilter, temporal T
 				return nil, false
 			}
 			version := e.entityVersionAt(entity, temporal, index)
-			if version == nil || version.SpaceID != spaceID || entityMarkedDuplicate(*version) || !matchesEntityType(*version, scope.EntityTypes) {
+			if version == nil || version.SpaceID != spaceID || entityMarkedDuplicate(*version) || !matchesEntityType(*version, scope.EntityTypes) || !matchesScopeTags(version.Tags, scope) {
 				return nil, false
 			}
 			return version, true

@@ -305,6 +305,28 @@ func (e *engine) IngestBatch(ctx context.Context, input BatchInput) (*BatchResul
 			}
 			referenceRewrites[reference] = item.ID
 		}
+		if len(referenceRewrites) > 0 {
+			for _, epID := range result.EpisodeIDs {
+				ep, ok := e.episodes[epID]
+				if !ok || len(ep.MentionedEntityIDs) == 0 {
+					continue
+				}
+				changed := false
+				rewritten := make([]string, len(ep.MentionedEntityIDs))
+				for i, id := range ep.MentionedEntityIDs {
+					if target, ok := referenceRewrites[id]; ok && target != id {
+						rewritten[i] = target
+						changed = true
+					} else {
+						rewritten[i] = id
+					}
+				}
+				if changed {
+					ep.MentionedEntityIDs = normalizeTags(rewritten)
+					e.episodes[epID] = ep
+				}
+			}
+		}
 		for _, fact := range input.Facts {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -377,8 +399,11 @@ func (e *engine) ingestEpisodeLocked(spaceID string, input EpisodeInput, source 
 	} else if err := e.ensureGlobalIDAvailableLocked(episodeID, kindEpisode); err != nil {
 		return nil, err
 	}
+	mentioned := normalizeTags(input.MentionedEntityIDs)
+	tags := normalizeTags(input.Tags)
 	if existing, ok := e.episodes[episodeID]; ok {
-		if existing.SpaceID != spaceID || existing.Kind != input.Kind || existing.Content != input.Content || existing.SourceID != source.ID || existing.GroupID != input.GroupID {
+		if existing.SpaceID != spaceID || existing.Kind != input.Kind || existing.Content != input.Content || existing.SourceID != source.ID || existing.GroupID != input.GroupID ||
+			!slices.Equal(existing.MentionedEntityIDs, mentioned) || !slices.Equal(existing.Tags, tags) {
 			return nil, errorf(ErrLifecycleInvalid, "episode id already exists with different content", map[string]any{
 				"episode_id": episodeID,
 			}, nil)
@@ -386,15 +411,17 @@ func (e *engine) ingestEpisodeLocked(spaceID string, input EpisodeInput, source 
 	} else {
 		created = true
 		e.episodes[episodeID] = Episode{
-			ID:         episodeID,
-			SpaceID:    spaceID,
-			Kind:       input.Kind,
-			Content:    input.Content,
-			SourceID:   source.ID,
-			GroupID:    input.GroupID,
-			ObservedAt: input.ObservedAt,
-			IngestedAt: now,
-			Metadata:   cloneAnyMap(input.Metadata),
+			ID:                 episodeID,
+			SpaceID:            spaceID,
+			Kind:               input.Kind,
+			Content:            input.Content,
+			SourceID:           source.ID,
+			GroupID:            input.GroupID,
+			MentionedEntityIDs: mentioned,
+			Tags:               tags,
+			ObservedAt:         input.ObservedAt,
+			IngestedAt:         now,
+			Metadata:           cloneAnyMap(input.Metadata),
 		}
 	}
 	return &EpisodeResult{
@@ -462,6 +489,7 @@ func (e *engine) upsertEntityLocked(input EntityInput) (*Entity, error) {
 			Type:          input.Type,
 			CanonicalName: input.CanonicalName,
 			Aliases:       dedupeStrings(input.Aliases),
+			Tags:          normalizeTags(input.Tags),
 			Metadata:      metadata,
 			CreatedAt:     now,
 			UpdatedAt:     now,
@@ -493,6 +521,7 @@ func (e *engine) upsertEntityLocked(input EntityInput) (*Entity, error) {
 	entity.Type = firstNonEmpty(entity.Type, input.Type)
 	entity.CanonicalName = input.CanonicalName
 	entity.Aliases = dedupeStrings(append(entity.Aliases, input.Aliases...))
+	entity.Tags = normalizeTags(append(entity.Tags, input.Tags...))
 	entity.Metadata = mergeAnyMap(entity.Metadata, metadata)
 	entity.UpdatedAt = now
 	e.entities[id] = entity
@@ -651,6 +680,7 @@ func (e *engine) assertFactLocked(spaceID string, input FactInput, allowLifecycl
 		CreatedAt:            now,
 		UpdatedAt:            now,
 		SupportingEpisodeIDs: supportingEpisodeIDs,
+		Tags:                 normalizeTags(input.Tags),
 		Metadata:             cloneAnyMap(input.Metadata),
 	}
 	e.facts[id] = fact

@@ -37,6 +37,9 @@ func (e *engine) Search(ctx context.Context, req SearchRequest) (*SearchResponse
 	if err := validateSearchRanking(mode, req.Ranking, req.AnchorIDs); err != nil {
 		return nil, err
 	}
+	if err := validateScopeTags(req.Scope); err != nil {
+		return nil, err
+	}
 	offset, err := decodeCursor(req.Page.Cursor)
 	if err != nil {
 		return nil, err
@@ -149,7 +152,8 @@ func (e *engine) Search(ctx context.Context, req SearchRequest) (*SearchResponse
 			if len(req.Predicates) > 0 {
 				continue
 			}
-			anchorMatched := matchesAnchors(anchorIDs, episode.ID, episode.SourceID)
+			mentioned := e.canonicalEntityIDsAtLocked(episode.MentionedEntityIDs, req.Temporal, index)
+			anchorMatched := matchesAnchors(anchorIDs, append([]string{episode.ID, episode.SourceID}, mentioned...)...)
 			if len(req.AnchorIDs) > 0 && !anchorMatched {
 				continue
 			}
@@ -176,6 +180,7 @@ func (e *engine) Search(ctx context.Context, req SearchRequest) (*SearchResponse
 				})
 				seenHits["episode:"+episode.ID] = true
 				addGraphSeeds(graphSeeds, score, episode.ID, episode.SourceID)
+				addGraphSeeds(graphSeeds, score, mentioned...)
 			}
 		}
 	}
@@ -185,7 +190,7 @@ func (e *engine) Search(ctx context.Context, req SearchRequest) (*SearchResponse
 				continue
 			}
 			entityRecord := e.entityVersionAt(entity, req.Temporal, index)
-			if entityRecord == nil || entityRecord.SpaceID != spaceID || !matchesEntityType(*entityRecord, req.Scope.EntityTypes) {
+			if entityRecord == nil || entityRecord.SpaceID != spaceID || !matchesEntityType(*entityRecord, req.Scope.EntityTypes) || !matchesScopeTags(entityRecord.Tags, req.Scope) {
 				continue
 			}
 			if entityMarkedDuplicate(*entityRecord) {
@@ -432,7 +437,7 @@ func (e *engine) searchCorpusStats(types []string, req SearchRequest, spaceID st
 			if episode.SpaceID != spaceID || !e.episodeVisibleAt(episode, req.Temporal) || !matchesScopeForEpisode(episode, req.Scope, e.sources) {
 				continue
 			}
-			if len(anchorIDs) > 0 && !matchesAnchors(anchorIDs, episode.ID, episode.SourceID) {
+			if len(anchorIDs) > 0 && !matchesAnchors(anchorIDs, append([]string{episode.ID, episode.SourceID}, e.canonicalEntityIDsAtLocked(episode.MentionedEntityIDs, req.Temporal, index)...)...) {
 				continue
 			}
 			observe(episode.Content)
@@ -441,7 +446,7 @@ func (e *engine) searchCorpusStats(types []string, req SearchRequest, spaceID st
 	if slices.Contains(types, "entity") && len(req.Predicates) == 0 {
 		for _, entity := range e.entities {
 			entityRecord := e.entityVersionAt(entity, req.Temporal, index)
-			if entityRecord == nil || entityRecord.SpaceID != spaceID || !matchesEntityType(*entityRecord, req.Scope.EntityTypes) || entityMarkedDuplicate(*entityRecord) {
+			if entityRecord == nil || entityRecord.SpaceID != spaceID || !matchesEntityType(*entityRecord, req.Scope.EntityTypes) || !matchesScopeTags(entityRecord.Tags, req.Scope) || entityMarkedDuplicate(*entityRecord) {
 				continue
 			}
 			if len(anchorIDs) > 0 && !matchesAnchors(anchorIDs, entityRecord.ID) {
