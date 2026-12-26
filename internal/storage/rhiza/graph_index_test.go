@@ -13,10 +13,21 @@ import (
 	engine "github.com/mrchypark/rhiza"
 )
 
+const testRecordByKeyQuery = `MATCH (r:YeoulRecord {key: $key}) RETURN r.key, r.kind, r.id, r.payload, r.search_text, r.deleted`
+
 func TestYeoulGraphNodePropertyIndexProfile(t *testing.T) {
-	want := []engine.GraphNodePropertyIndex{{Label: "YeoulRecord", Property: "key"}}
-	if got := yeoulGraphNodePropertyIndexes(); !slices.Equal(got, want) {
-		t.Fatalf("Yeoul graph index profile = %#v, want %#v", got, want)
+	wantLocal := []engine.GraphNodePropertyIndex{
+		{Label: "YeoulRecord", Property: "key"},
+	}
+	if got := yeoulLocalGraphNodePropertyIndexes(); !slices.Equal(got, wantLocal) {
+		t.Fatalf("Yeoul local graph index profile = %#v, want %#v", got, wantLocal)
+	}
+	wantManaged := []engine.GraphNodePropertyIndex{
+		{Label: "YeoulRecord", Property: "key"},
+		{Label: "YeoulRecord", Property: "kind"},
+	}
+	if got := yeoulManagedGraphNodePropertyIndexes(); !slices.Equal(got, wantManaged) {
+		t.Fatalf("Yeoul managed graph index profile = %#v, want %#v", got, wantManaged)
 	}
 }
 
@@ -51,7 +62,7 @@ func TestLocalGraphKeyPropertyIndexPlanAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open persisted graph store: %v", err)
 	}
-	explanation, err := raw.ExplainContext(ctx, recordByKeyQuery, map[string]any{"key": wanted.Key}, latticedb.QueryOptions{})
+	explanation, err := raw.ExplainContext(ctx, testRecordByKeyQuery, map[string]any{"key": wanted.Key}, latticedb.QueryOptions{})
 	if err != nil {
 		_ = raw.Close()
 		t.Fatalf("explain exact-key query: %v", err)
@@ -65,7 +76,16 @@ func TestLocalGraphKeyPropertyIndexPlanAndReopen(t *testing.T) {
 		_ = raw.Close()
 		t.Fatalf("exact-key operator = %+v, want NodeIndexSeek on YeoulRecord.key", operator)
 	}
-	result, err := raw.QueryContext(ctx, recordByKeyQuery, map[string]any{"key": wanted.Key}, latticedb.QueryOptions{MaxWork: 512})
+	inExplanation, err := raw.ExplainContext(ctx, recordsByKeysQuery, map[string]any{"keys": []any{records[0].Key, wanted.Key}}, latticedb.QueryOptions{})
+	if err != nil {
+		_ = raw.Close()
+		t.Fatalf("explain batch-key IN query: %v", err)
+	}
+	if len(inExplanation.Root.Children) == 0 || inExplanation.Root.Children[0].Name != "NodeIndexSeek" || inExplanation.Root.Children[0].Access != "node_property_in:YeoulRecord.key" {
+		_ = raw.Close()
+		t.Fatalf("batch-key IN operator = %+v, want NodeIndexSeek on node_property_in:YeoulRecord.key", inExplanation.Root)
+	}
+	result, err := raw.QueryContext(ctx, testRecordByKeyQuery, map[string]any{"key": wanted.Key}, latticedb.QueryOptions{MaxWork: 512})
 	if err != nil {
 		_ = raw.Close()
 		t.Fatalf("bounded exact-key query: %v", err)
@@ -91,13 +111,20 @@ func TestLocalGraphKeyPropertyIndexPlanAndReopen(t *testing.T) {
 	}
 	assertIndexedStart(t, ctx, db, wanted.Key, true)
 	query, err := db.db.GraphQuery(ctx, engine.GraphQueryRequest{
-		Cypher: recordByKeyQuery, Args: map[string]any{"key": wanted.Key}, Consistency: engine.ConsistencyLocal,
+		Cypher: testRecordByKeyQuery, Args: map[string]any{"key": wanted.Key}, Consistency: engine.ConsistencyLocal,
 	})
 	if err != nil {
 		t.Fatalf("query updated record: %v", err)
 	}
 	if len(query.Rows) != 1 || len(query.Rows[0]) != 6 || query.Rows[0][3] != updated.Payload {
 		t.Fatalf("updated record rows = %#v, want payload %q", query.Rows, updated.Payload)
+	}
+	replayed, err := db.Records(ctx)
+	if err != nil {
+		t.Fatalf("Records() after reopen: %v", err)
+	}
+	if len(replayed) != len(records) {
+		t.Fatalf("Records() count = %d, want %d", len(replayed), len(records))
 	}
 }
 

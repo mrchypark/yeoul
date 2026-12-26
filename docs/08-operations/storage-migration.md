@@ -51,12 +51,12 @@ Yeoul saves are different: each entire state delta is one atomic mutation and
 is rejected if its encoded size exceeds 96 KiB. It is never divided into
 multiple commits. The public Rhiza full-text predicate returns all matching
 candidates subject to its result-size limit; it is not a dedicated accelerated
-postings index, and its backend ranking score is not LatticeDB term-frequency
+postings index, and its backend ranking score differs from LatticeDB BM25
 scoring. Historical `as_of` full-text queries remain unsupported.
 
 Rhiza commits the changed-record key catalog in the same graph mutation as each
 delta. Recovery reads this catalog in bounded stream pages and resolves keys
-with indexed point lookups. Do not trim `yeoul.catalog.v1`: it is canonical
+with batched indexed `IN` lookups. Do not trim `yeoul.catalog.v1`: it is canonical
 recovery metadata, and startup replay currently grows linearly with write
 history. Recovery fails closed if the stream has a sequence gap or the catalog
 does not match the records.

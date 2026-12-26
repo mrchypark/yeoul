@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"unicode"
 
 	latticedb "github.com/mrchypark/latticedb-go"
 )
@@ -154,9 +155,27 @@ func (s *Store) SearchCandidates(ctx context.Context, query string, counts map[s
 		if uint64(count) > math.MaxUint32 {
 			return nil, fmt.Errorf("%s search candidate count exceeds native FTS limit", index.Scope)
 		}
-		hits, err := s.db.FTSSearchIndexContext(ctx, index.Name, query, latticedb.FTSSearchOptions{Limit: uint32(count)})
+		analyzer := ftsAnalyzerForQuery(query)
+		opts := latticedb.FTSSearchOptions{
+			Limit:    uint32(count),
+			Scoring:  latticedb.FTSScoringBM25,
+			Analyzer: analyzer,
+		}
+		hits, err := s.db.FTSSearchIndexContext(ctx, index.Name, query, opts)
+		if errors.Is(err, latticedb.ErrResourceLimit) && analyzer == latticedb.FTSAnalyzerCJKBigram {
+			// CJKBigram+BM25 requires a two-pass scan on unindexed postings; fall
+			// back to single-pass frequency scoring before failing on resource limits.
+			opts.Scoring = latticedb.FTSScoringFrequency
+			hits, err = s.db.FTSSearchIndexContext(ctx, index.Name, query, opts)
+		}
 		if err != nil {
 			return nil, err
+		}
+		var maxScore float64
+		for _, hit := range hits {
+			if score := float64(hit.Score); score > maxScore {
+				maxScore = score
+			}
 		}
 		if err := s.db.View(func(tx *latticedb.Tx) error {
 			for _, hit := range hits {
@@ -171,7 +190,11 @@ func (s *Store) SearchCandidates(ctx context.Context, query string, counts map[s
 				if !ok || id == "" {
 					return fmt.Errorf("%s search hit %d has malformed id", index.Scope, hit.EntityID)
 				}
-				candidates[index.Scope+"\x00"+id] = float64(hit.Score)
+				score := float64(hit.Score)
+				if maxScore > 0 {
+					score /= maxScore
+				}
+				candidates[index.Scope+"\x00"+id] = score
 			}
 			return nil
 		}); err != nil {
@@ -284,4 +307,19 @@ func (s *Store) Checkpoint() error {
 		return latticedb.ErrDatabaseClosed
 	}
 	return s.db.Checkpoint()
+}
+
+// ftsAnalyzerForQuery selects CJKBigram for queries containing CJK scripts
+// (Hangul, Han, Hiragana, Katakana) and Standard for pure-Latin/ASCII queries
+// so ASCII lookups continue to hit persistent standard-token page postings.
+func ftsAnalyzerForQuery(query string) latticedb.FTSAnalyzer {
+	for _, r := range query {
+		if unicode.Is(unicode.Hangul, r) ||
+			unicode.Is(unicode.Han, r) ||
+			unicode.Is(unicode.Hiragana, r) ||
+			unicode.Is(unicode.Katakana, r) {
+			return latticedb.FTSAnalyzerCJKBigram
+		}
+	}
+	return latticedb.FTSAnalyzerStandard
 }

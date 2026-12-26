@@ -110,9 +110,10 @@ go test ./...
 
 Yeoul's hybrid, keyword, and semantic search modes run in-process. The opt-in
 `fulltext` mode uses the selected storage backend's native text predicate.
-LatticeDB uses its persistent standard-token FTS indexes; Rhiza uses the
-public graph `@@` predicate and reports backend ranking as a Yeoul score, not
-LatticeDB term-frequency scoring. Both differ from substring keyword search.
+LatticeDB uses its persistent named FTS indexes with normalized BM25 scoring
+(and automatic CJK bigram analysis for CJK queries); Rhiza uses the public
+graph `@@` predicate and reports backend ranking as a Yeoul score. Both differ
+from substring keyword search.
 See [Local Storage](docs/08-operations/local-storage.md) for limits and migration.
 
 LatticeDB v0.12.0 warns that writing vectors converts the previous HNSW format,
