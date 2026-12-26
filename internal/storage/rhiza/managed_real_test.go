@@ -47,7 +47,7 @@ func TestManagedBackendRealRhizaCypherAtomicityAndQueries(t *testing.T) {
 		Local:                         true,
 		NodeID:                        "yeoul-real-test",
 		DataDir:                       t.TempDir(),
-		LocalGraphNodePropertyIndexes: []engine.GraphNodePropertyIndex{{Label: "YeoulRecord", Property: "key"}},
+		LocalGraphNodePropertyIndexes: yeoulManagedGraphNodePropertyIndexes(),
 	})
 	if err != nil {
 		t.Fatalf("open real rhiza: %v", err)

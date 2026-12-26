@@ -233,6 +233,11 @@ func (h *fakeManagedSQLHost) RecoverRequest(_ context.Context, request engine.Re
 
 func (*fakeManagedSQLHost) Ready(context.Context) error { return nil }
 
+func (*fakeManagedSQLHost) WatchTip() (<-chan uint64, func(), error) {
+	ch := make(chan uint64)
+	return ch, func() {}, nil
+}
+
 func (h *fakeManagedSQLHost) Close() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -411,7 +416,7 @@ func TestManagedBackendCloseWithHostOnlyIsSafe(t *testing.T) {
 func TestDecodeManagedProfileValidatesProtocolAndToken(t *testing.T) {
 	const valid = `{
   "ApplicationProtocol":"rhiza-managed-request-graph-append-only/v1",
-  "InitImage":"ghcr.io/mrchypark/rhiza-operator:v0.54.2",
+  "InitImage":"ghcr.io/mrchypark/rhiza-operator:v0.55.0",
   "PeerPort":9000,
   "EvidenceFormat":"rhiza-managed-request-graph-append-only/v1",
   "ProfileSecretName":"yeoul-runtime",
@@ -422,10 +427,10 @@ func TestDecodeManagedProfileValidatesProtocolAndToken(t *testing.T) {
     "objstore_bucket":"yeoul-test",
     "objstore_prefix":"yeoul-managed",
     "objstore_durability":"before-ack",
-    "local_graph_node_property_indexes":[{"label":"YeoulRecord","property":"key"}]
+    "local_graph_node_property_indexes":[{"label":"YeoulRecord","property":"key"},{"label":"YeoulRecord","property":"kind"}]
   }
 }`
-	const indexProfile = `"local_graph_node_property_indexes":[{"label":"YeoulRecord","property":"key"}]`
+	const indexProfile = `"local_graph_node_property_indexes":[{"label":"YeoulRecord","property":"key"},{"label":"YeoulRecord","property":"kind"}]`
 	profile, err := decodeManagedProfile(bytes.NewBufferString(valid))
 	if err != nil {
 		t.Fatalf("decodeManagedProfile() = %v", err)
@@ -466,9 +471,14 @@ func TestDecodeManagedProfileValidatesProtocolAndToken(t *testing.T) {
 		t.Fatal("profile with the wrong managed graph index label was accepted")
 	}
 	extraIndex := strings.Replace(valid, indexProfile,
-		`"local_graph_node_property_indexes":[{"label":"YeoulRecord","property":"key"},{"label":"YeoulRecord","property":"kind"}]`, 1)
+		`"local_graph_node_property_indexes":[{"label":"YeoulRecord","property":"key"},{"label":"YeoulRecord","property":"kind"},{"label":"YeoulRecord","property":"id"}]`, 1)
 	if _, err := decodeManagedProfile(bytes.NewBufferString(extraIndex)); err == nil {
 		t.Fatal("profile with an extra managed graph index was accepted")
+	}
+	legacyKeyOnly := strings.Replace(valid, indexProfile,
+		`"local_graph_node_property_indexes":[{"label":"YeoulRecord","property":"key"}]`, 1)
+	if _, err := decodeManagedProfile(bytes.NewBufferString(legacyKeyOnly)); err != nil {
+		t.Fatalf("backward-compatible YeoulRecord.key-only profile was rejected: %v", err)
 	}
 }
 
@@ -489,13 +499,13 @@ func managedGuardedProfileJSON() string {
     "objstore_bucket":"yeoul-test",
     "objstore_prefix":"yeoul-managed",
     "objstore_durability":"before-ack",
-    "local_graph_node_property_indexes":[{"label":"YeoulRecord","property":"key"}]
+    "local_graph_node_property_indexes":[{"label":"YeoulRecord","property":"key"},{"label":"YeoulRecord","property":"kind"}]
   }
 }`, strings.Repeat("1", 64), strings.Repeat("2", 64))
 }
 
 func TestDecodeManagedProfileGuarded(t *testing.T) {
-	const indexProfile = `"local_graph_node_property_indexes":[{"label":"YeoulRecord","property":"key"}]`
+	const indexProfile = `"local_graph_node_property_indexes":[{"label":"YeoulRecord","property":"key"},{"label":"YeoulRecord","property":"kind"}]`
 	valid := managedGuardedProfileJSON()
 	profile, err := decodeManagedProfile(bytes.NewBufferString(valid))
 	if err != nil {

@@ -6,25 +6,40 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	engine "github.com/mrchypark/rhiza"
 )
 
-const pageSize = 64
+const (
+	pageSize        = 64
+	recordBatchSize = 16
+)
 
-const recordByKeyQuery = `MATCH (r:YeoulRecord {key: $key}) RETURN r.key, r.kind, r.id, r.payload, r.search_text, r.deleted`
+const recordsByKeysQuery = `MATCH (r:YeoulRecord) WHERE r.key IN $keys RETURN r.key, r.kind, r.id, r.payload, r.search_text, r.deleted`
 
 type DB struct{ db *engine.DB }
 
 func Supported() bool { return true }
 
-func yeoulGraphNodePropertyIndexes() []engine.GraphNodePropertyIndex {
-	// Yeoul's exact-key reads and conditional writes use YeoulRecord.key.
-	// The search query's kind IN predicate cannot use a node property index,
-	// and deleted is a low-cardinality filter.
+// yeoulLocalGraphNodePropertyIndexes returns the immutable index profile for
+// Local Rhiza stores. Keeping only YeoulRecord.key preserves ConfigDigest
+// compatibility with existing local stores and backup archives while enabling
+// NodeIndexSeek for exact-key lookups and batched r.key IN $keys replay.
+func yeoulLocalGraphNodePropertyIndexes() []engine.GraphNodePropertyIndex {
 	return []engine.GraphNodePropertyIndex{
 		{Label: "YeoulRecord", Property: "key"},
+	}
+}
+
+// yeoulManagedGraphNodePropertyIndexes returns the recommended index profile
+// for new Managed HA clusters, adding YeoulRecord.kind for r.kind IN $kinds
+// probing in ListRecords and Search (latticedb-go v0.19.0+).
+func yeoulManagedGraphNodePropertyIndexes() []engine.GraphNodePropertyIndex {
+	return []engine.GraphNodePropertyIndex{
+		{Label: "YeoulRecord", Property: "key"},
+		{Label: "YeoulRecord", Property: "kind"},
 	}
 }
 
@@ -40,7 +55,7 @@ func Open(dataDir string, backups ...*ObjectStoreConfig) (*DB, error) {
 		Local:                         true,
 		NodeID:                        "yeoul-local",
 		DataDir:                       dataDir,
-		LocalGraphNodePropertyIndexes: yeoulGraphNodePropertyIndexes(),
+		LocalGraphNodePropertyIndexes: yeoulLocalGraphNodePropertyIndexes(),
 	}
 	if backup != nil {
 		config.ObjStoreProvider = backup.Provider
@@ -180,30 +195,70 @@ func (db *DB) Records(ctx context.Context) ([]Record, error) {
 		if err != nil {
 			return nil, err
 		}
+		if result.Error != "" {
+			return nil, fmt.Errorf("Rhiza Yeoul metadata probe failed: %s", result.Error)
+		}
 		if len(result.Rows) != 0 {
 			return nil, fmt.Errorf("Rhiza Yeoul catalog is empty but application metadata exists")
 		}
 	}
-	var records []Record
+	sortedKeys := make([]string, 0, len(keys))
 	for key := range keys {
+		sortedKeys = append(sortedKeys, key)
+	}
+	slices.Sort(sortedKeys)
+
+	records := make([]Record, 0, len(sortedKeys))
+	batchLimit := recordBatchSize
+	for start := 0; start < len(sortedKeys); {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		end := min(start+batchLimit, len(sortedKeys))
+		batch := sortedKeys[start:end]
+		batchArgs := make([]any, len(batch))
+		expected := make(map[string]struct{}, len(batch))
+		for i, key := range batch {
+			batchArgs[i] = key
+			expected[key] = struct{}{}
+		}
 		result, err := db.db.GraphQuery(ctx, engine.GraphQueryRequest{
-			Cypher: recordByKeyQuery,
-			Args:   map[string]any{"key": key}, Consistency: engine.ConsistencyLocal,
+			Cypher: recordsByKeysQuery,
+			Args:   map[string]any{"keys": batchArgs}, Consistency: engine.ConsistencyLocal,
 		})
 		if err != nil {
+			if errors.Is(err, engine.ErrGraphResourceLimit) && len(batch) > 1 {
+				batchLimit = max(1, len(batch)/2)
+				continue
+			}
 			return nil, err
 		}
-		if len(result.Rows) != 1 {
-			return nil, fmt.Errorf("Rhiza Yeoul catalog references missing or duplicate record %q", key)
+		if result.Error != "" {
+			return nil, fmt.Errorf("Rhiza Yeoul catalog batch query failed: %s", result.Error)
 		}
-		rec, err := ParseRecordRow(result.Rows[0])
-		if err != nil || rec.Key != key {
-			return nil, fmt.Errorf("Rhiza YeoulRecord row has invalid properties for %q", key)
+		seen := make(map[string]struct{}, len(batch))
+		for _, row := range result.Rows {
+			rec, err := ParseRecordRow(row)
+			if err != nil {
+				return nil, fmt.Errorf("Rhiza YeoulRecord row has invalid properties: %w", err)
+			}
+			if _, ok := expected[rec.Key]; !ok {
+				return nil, fmt.Errorf("Rhiza Yeoul catalog batch returned unexpected record %q", rec.Key)
+			}
+			if _, dup := seen[rec.Key]; dup {
+				return nil, fmt.Errorf("Rhiza Yeoul catalog references duplicate record %q", rec.Key)
+			}
+			seen[rec.Key] = struct{}{}
+			records = append(records, rec)
 		}
-		records = append(records, rec)
+		if len(seen) != len(batch) {
+			for _, key := range batch {
+				if _, ok := seen[key]; !ok {
+					return nil, fmt.Errorf("Rhiza Yeoul catalog references missing record %q", key)
+				}
+			}
+		}
+		start = end
 	}
 	return records, nil
 }
@@ -215,6 +270,9 @@ func (db *DB) Search(ctx context.Context, query string) ([]Record, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if result.Error != "" {
+		return nil, fmt.Errorf("Rhiza local search query failed: %s", result.Error)
 	}
 	return ParseSearchRows(result.Rows)
 }

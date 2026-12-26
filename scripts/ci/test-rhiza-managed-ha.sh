@@ -143,8 +143,8 @@ if [ "${YEOUL_HA_KIRI_LAB:-0}" = "1" ]; then
 	esac
 
 	rhiza_operator_repository=ghcr.io/mrchypark/rhiza-operator
-	rhiza_operator_version=v0.54.2
-	rhiza_operator_digest=sha256:4f4413f35b44b3ef6c4cff3fc3f1209ebfb2383c16372591abed7ffdca6ffecf
+	rhiza_operator_version=v0.55.0
+	rhiza_operator_digest=sha256:b461e1e46e726f5f1d1d3ef043bebf3e32fd781f9c8cd00e4c68694d8f9202ab
 
 	jq -e '
 		.ProfileSecretName == "yeoul-runtime"
@@ -154,10 +154,10 @@ if [ "${YEOUL_HA_KIRI_LAB:-0}" = "1" ]; then
 		and (.InitImage | type == "string" and length > 0)
 		and .Storage.enable_reconfiguration == true
 		and .Storage.objstore_durability == "before-ack"
-		and .Storage.local_graph_node_property_indexes == [{"label":"YeoulRecord","property":"key"}]
+		and .Storage.local_graph_node_property_indexes == [{"label":"YeoulRecord","property":"key"},{"label":"YeoulRecord","property":"kind"}]
 		and (.Storage.admin_token | type == "string" and length > 0 and (test("[[:space:]]") | not))
 	' "$lab_profile" >/dev/null 2>&1 || \
-		fail "runtime profile must declare only the YeoulRecord.key Graph index and contain the Yeoul managed contract with a non-whitespace admin token"
+		fail "runtime profile must declare the YeoulRecord.key and YeoulRecord.kind Graph indexes and contain the Yeoul managed contract with a non-whitespace admin token"
 
 	expected_init_image=$(jq -er '.InitImage' "$lab_profile" 2>/dev/null) || \
 		fail "runtime profile must contain InitImage"
@@ -413,7 +413,7 @@ if [ "${YEOUL_HA_KIRI_LAB:-0}" = "1" ]; then
 				and (any($p.volumes[]?; .name == "rhiza-data" and (.emptyDir != null)))
 				and (any($p.volumes[]?; .name == "tmp" and (.emptyDir != null)))
 				and (any($p.volumes[]?; .name == "rhiza-runtime-profile" and .secret.secretName == "yeoul-runtime" and (any(.secret.items[]?; .key == "runtime.json" and .path == "runtime.json"))))
-		' >/dev/null || fail "generated Deployment does not match the Rhiza v0.54.2 embedded runtime contract"
+		' >/dev/null || fail "generated Deployment does not match the Rhiza v0.55.0 embedded runtime contract"
 	}
 
 	assert_pod_runtime() {

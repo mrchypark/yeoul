@@ -28,6 +28,7 @@ type managedSQLHost interface {
 	GraphQuery(context.Context, engine.GraphQueryRequest) (engine.GraphResult, error)
 	RecoverRequest(context.Context, engine.RequestStatusRequest) (managedsql.RecoveryResult, error)
 	Ready(context.Context) error
+	WatchTip() (<-chan uint64, func(), error)
 	Close() error
 }
 
@@ -69,8 +70,10 @@ func decodeManagedProfile(r io.Reader) (ManagedProfile, error) {
 	if strings.TrimSpace(profile.Storage.AdminToken) == "" {
 		return ManagedProfile{}, errors.New("managed Rhiza profile admin token required")
 	}
-	if !slices.Equal(profile.Storage.LocalGraphNodePropertyIndexes, yeoulGraphNodePropertyIndexes()) {
-		return ManagedProfile{}, errors.New("managed Rhiza profile requires the exact YeoulRecord.key property index profile")
+	indexes := profile.Storage.LocalGraphNodePropertyIndexes
+	if !slices.Equal(indexes, yeoulManagedGraphNodePropertyIndexes()) &&
+		!slices.Equal(indexes, yeoulLocalGraphNodePropertyIndexes()) {
+		return ManagedProfile{}, errors.New("managed Rhiza profile requires YeoulRecord.key (or YeoulRecord.key and YeoulRecord.kind) property index profile")
 	}
 	guarded := profile.HasGuardProfile()
 	if guarded && profile.Policy.FailureGraceSeconds < 60 {
@@ -278,13 +281,7 @@ func (b *managedBackend) WatchTip() (<-chan uint64, func(), error) {
 	if b == nil || b.host == nil {
 		return nil, nil, errors.New("managed Rhiza backend unavailable")
 	}
-	watcher, ok := b.host.(interface {
-		WatchTip() (<-chan uint64, func(), error)
-	})
-	if !ok {
-		return nil, nil, errors.New("managed Rhiza WatchTip unavailable")
-	}
-	return watcher.WatchTip()
+	return b.host.WatchTip()
 }
 
 func (b *managedBackend) Close() error {
