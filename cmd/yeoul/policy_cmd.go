@@ -264,6 +264,34 @@ func applySearchRecipe(pack *policy.Pack, recipeName string, req yeoul.SearchReq
 			req.Temporal.ObservedFrom = &from
 		}
 	}
+	if len(recipe.Ranking) > 0 {
+		if req.Ranking == nil {
+			req.Ranking = &yeoul.SearchRanking{}
+		}
+		if v, ok := recipe.Ranking["recency_weight"]; ok {
+			req.Ranking.RecencyWeight = v
+		}
+		if v, ok := recipe.Ranking["confidence_weight"]; ok {
+			req.Ranking.ConfidenceWeight = v
+		}
+		if v, ok := recipe.Ranking["proof_count_weight"]; ok {
+			req.Ranking.ProofCountWeight = v
+		}
+		if v, ok := recipe.Ranking["mmr_lambda"]; ok {
+			req.Ranking.MMRLambda = v
+			if req.Ranking.Rerank == yeoul.SearchRerankNone {
+				req.Ranking.Rerank = yeoul.SearchRerankMMR
+			}
+		}
+	}
+	if hops, declared, err := policy.RecipeHops(recipe); err != nil {
+		return req, fmt.Errorf("search recipe %q is not executable: %w", recipeName, err)
+	} else if declared {
+		if req.Ranking == nil {
+			req.Ranking = &yeoul.SearchRanking{}
+		}
+		req.Ranking.GraphHops = hops
+	}
 	switch recipe.Strategy {
 	case "hybrid":
 		req.Include.RelatedEntities = true

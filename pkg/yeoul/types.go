@@ -341,6 +341,46 @@ const (
 	SearchModeFullText SearchMode = "fulltext"
 )
 
+type SearchRerankMode string
+
+const (
+	SearchRerankNone            SearchRerankMode = ""
+	SearchRerankRRF             SearchRerankMode = "rrf"
+	SearchRerankNodeDistance    SearchRerankMode = "node_distance"
+	SearchRerankEpisodeMentions SearchRerankMode = "episode_mentions"
+	SearchRerankMMR             SearchRerankMode = "mmr"
+)
+
+// SearchRanking configures optional deterministic ranking signals, bounded
+// graph expansion controls, and post-retrieval reranking.
+type SearchRanking struct {
+	// RecencyWeight applies a conservative multiplicative recency boost in [0, 1]
+	// using coarse calendar-period recency (aging from period end, capped at 0.5).
+	RecencyWeight float64 `json:"recency_weight,omitempty"`
+	// ConfidenceWeight applies a conservative multiplicative boost in [0, 1]
+	// based on Fact.Confidence.
+	ConfidenceWeight float64 `json:"confidence_weight,omitempty"`
+	// ProofCountWeight applies a conservative multiplicative corroboration boost
+	// in [0, 1] based on len(Fact.SupportingEpisodeIDs).
+	ProofCountWeight float64 `json:"proof_count_weight,omitempty"`
+	// GraphHops overrides default graph expansion depth (0 = default 2, 1..4).
+	GraphHops int `json:"graph_hops,omitempty"`
+	// MaxPerNodeFanout caps facts expanded per seed node to protect against hub
+	// explosion (0 = unlimited).
+	MaxPerNodeFanout int `json:"max_per_node_fanout,omitempty"`
+	// Rerank selects an optional deterministic post-retrieval reranker.
+	Rerank SearchRerankMode `json:"rerank,omitempty"`
+	// CenterNodeID is the anchor entity ID used by SearchRerankNodeDistance.
+	// When empty, falls back to the first entry in SearchRequest.AnchorIDs.
+	CenterNodeID string `json:"center_node_id,omitempty"`
+	// MMRLambda controls relevance vs diversity in [0, 1] for SearchRerankMMR
+	// (0 defaults to 0.5).
+	MMRLambda float64 `json:"mmr_lambda,omitempty"`
+	// ArmBoosts optionally specifies rank-space RRF divisors (>= 1.0) per arm
+	// ("lexical", "fts", "graph") using 1 / (k + rank/d).
+	ArmBoosts map[string]float64 `json:"arm_boosts,omitempty"`
+}
+
 type SearchRequest struct {
 	Meta       QueryMeta      `json:"meta,omitempty"`
 	QueryText  string         `json:"query_text"`
@@ -351,6 +391,7 @@ type SearchRequest struct {
 	Predicates []string       `json:"predicates,omitempty"`
 	Types      []string       `json:"types,omitempty"`
 	MinScore   *float64       `json:"min_score,omitempty"`
+	Ranking    *SearchRanking `json:"ranking,omitempty"`
 	Include    Include        `json:"include,omitempty"`
 	Page       Page           `json:"page,omitempty"`
 }

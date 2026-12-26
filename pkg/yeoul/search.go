@@ -34,6 +34,9 @@ func (e *engine) Search(ctx context.Context, req SearchRequest) (*SearchResponse
 	if mode == SearchModeFullText && req.Temporal.AsOf != nil {
 		return nil, errorf(ErrNotSupported, "fulltext search does not support as_of; use keyword or hybrid mode", nil, nil)
 	}
+	if err := validateSearchRanking(mode, req.Ranking, req.AnchorIDs); err != nil {
+		return nil, err
+	}
 	offset, err := decodeCursor(req.Page.Cursor)
 	if err != nil {
 		return nil, err
@@ -44,6 +47,7 @@ func (e *engine) Search(ctx context.Context, req SearchRequest) (*SearchResponse
 	if err := e.poisonedErrorLocked(); err != nil {
 		return nil, err
 	}
+	useRRF := mode == SearchModeHybrid && req.Ranking != nil && (req.Ranking.Rerank == SearchRerankRRF || len(req.Ranking.ArmBoosts) > 0)
 	nativeScores := map[string]float64(nil)
 	if mode == SearchModeFullText {
 		store, ok := e.store.(nativeFullTextStore)
@@ -60,6 +64,16 @@ func (e *engine) Search(ctx context.Context, req SearchRequest) (*SearchResponse
 		}
 		if err != nil {
 			return nil, errorf(ErrStorageFailed, "query native fulltext index", nil, err)
+		}
+	} else if useRRF && req.Temporal.AsOf == nil {
+		if store, ok := e.store.(nativeFullTextStore); ok {
+			if scores, ftsErr := store.SearchCandidates(ctx, query, map[string]int{
+				"Fact":    len(e.facts),
+				"Episode": len(e.episodes),
+				"Entity":  len(e.entities),
+			}); ftsErr == nil {
+				nativeScores = scores
+			}
 		}
 	}
 	spaceID := normalizeSpaceID(req.Meta.SpaceID)
@@ -92,8 +106,13 @@ func (e *engine) Search(ctx context.Context, req SearchRequest) (*SearchResponse
 			if len(req.AnchorIDs) > 0 && !anchorMatched {
 				continue
 			}
-			text := strings.ToLower(factRecord.ValueText + " " + factRecord.Predicate + " " + factRecord.SubjectID + " " + factRecord.ObjectID)
+			text := e.factSearchTextLocked(*factRecord, req.Temporal, index)
 			matched, baseScore, reason := matchSearchCandidate(mode, query, text, factRecord.ID, "Fact", stats, nativeScores)
+			if !matched && useRRF && hasNativeSearchCandidate(nativeScores, "Fact", id) {
+				matched = true
+				baseScore = nativeScores[nativeSearchCandidateKey("Fact", id)]
+				reason = "native_fulltext"
+			}
 			if matched {
 				score := baseScore + 0.4
 				reasons := []string{reason}
@@ -104,9 +123,6 @@ func (e *engine) Search(ctx context.Context, req SearchRequest) (*SearchResponse
 				if len(req.Predicates) > 0 {
 					score += 0.1
 					reasons = append(reasons, "predicate_filter")
-				}
-				if req.MinScore != nil && score < *req.MinScore {
-					continue
 				}
 				hits = append(hits, SearchHit{
 					HitID:       "hit_" + factRecord.ID,
@@ -138,15 +154,17 @@ func (e *engine) Search(ctx context.Context, req SearchRequest) (*SearchResponse
 				continue
 			}
 			matched, baseScore, reason := matchSearchCandidate(mode, query, strings.ToLower(episode.Content), episode.ID, "Episode", stats, nativeScores)
+			if !matched && useRRF && hasNativeSearchCandidate(nativeScores, "Episode", id) {
+				matched = true
+				baseScore = nativeScores[nativeSearchCandidateKey("Episode", id)]
+				reason = "native_fulltext"
+			}
 			if matched {
 				score := baseScore + 0.2
 				reasons := []string{reason}
 				if anchorMatched && len(req.AnchorIDs) > 0 {
 					score += 0.15
 					reasons = append(reasons, "anchor_match")
-				}
-				if req.MinScore != nil && score < *req.MinScore {
-					continue
 				}
 				hits = append(hits, SearchHit{
 					HitID:       "hit_" + episode.ID,
@@ -182,15 +200,17 @@ func (e *engine) Search(ctx context.Context, req SearchRequest) (*SearchResponse
 			}
 			text := strings.ToLower(entityRecord.CanonicalName + " " + strings.Join(entityRecord.Aliases, " "))
 			matched, baseScore, reason := matchSearchCandidate(mode, query, text, entityRecord.ID, "Entity", stats, nativeScores)
+			if !matched && useRRF && hasNativeSearchCandidate(nativeScores, "Entity", id) {
+				matched = true
+				baseScore = nativeScores[nativeSearchCandidateKey("Entity", id)]
+				reason = "native_fulltext"
+			}
 			if matched {
 				score := baseScore
 				reasons := []string{reason}
 				if anchorMatched && len(req.AnchorIDs) > 0 {
 					score += 0.15
 					reasons = append(reasons, "anchor_match")
-				}
-				if req.MinScore != nil && score < *req.MinScore {
-					continue
 				}
 				hits = append(hits, SearchHit{
 					HitID:       "hit_" + entity.ID,
@@ -206,60 +226,123 @@ func (e *engine) Search(ctx context.Context, req SearchRequest) (*SearchResponse
 		}
 	}
 	if mode != SearchModeKeyword && mode != SearchModeFullText && slices.Contains(types, "fact") && len(graphSeeds) > 0 {
-		expandedSeeds := map[string]float64{}
-		for _, fact := range e.facts {
-			factRecord := e.factVersionAt(fact, req.Temporal, index)
-			if factRecord == nil || seenHits["fact:"+factRecord.ID] || factRecord.SpaceID != spaceID || !e.matchesScopeForFact(*factRecord, req.Scope, req.Temporal, index) {
-				continue
+		maxHops := defaultGraphHops
+		maxFanout := 0
+		if req.Ranking != nil {
+			if req.Ranking.GraphHops > 0 {
+				maxHops = req.Ranking.GraphHops
 			}
-			if len(req.Predicates) > 0 && !slices.Contains(req.Predicates, factRecord.Predicate) {
-				continue
-			}
-			score := e.graphExpansionScoreLocked(graphSeeds, *factRecord, req.Temporal, index)
-			if score <= 0 {
-				continue
-			}
-			if req.MinScore != nil && score < *req.MinScore {
-				continue
-			}
-			hits = append(hits, SearchHit{
-				HitID:       "hit_" + factRecord.ID,
-				HitType:     "fact",
-				RecordID:    factRecord.ID,
-				Score:       score,
-				MatchedText: factRecord.ValueText,
-				Reasons:     []string{"graph_expansion"},
-			})
-			seenHits["fact:"+factRecord.ID] = true
-			addGraphSeeds(expandedSeeds, score, factRecord.ID, e.canonicalEntityIDAtLocked(factRecord.SubjectID, req.Temporal, index), e.canonicalEntityIDAtLocked(factRecord.ObjectID, req.Temporal, index))
-			addGraphSeeds(expandedSeeds, score, factRecord.SupportingEpisodeIDs...)
+			maxFanout = req.Ranking.MaxPerNodeFanout
 		}
-		for _, fact := range e.facts {
-			factRecord := e.factVersionAt(fact, req.Temporal, index)
-			if factRecord == nil || seenHits["fact:"+factRecord.ID] || factRecord.SpaceID != spaceID || !e.matchesScopeForFact(*factRecord, req.Scope, req.Temporal, index) {
-				continue
+		currentSeeds := graphSeeds
+		for hop := 1; hop <= maxHops && len(currentSeeds) > 0; hop++ {
+			nextSeeds := map[string]float64{}
+			fanoutUsed := map[string]int{}
+			// Deterministic iteration order when hub fanout cap is active.
+			factIDs := make([]string, 0, len(e.facts))
+			for id := range e.facts {
+				factIDs = append(factIDs, id)
 			}
-			if len(req.Predicates) > 0 && !slices.Contains(req.Predicates, factRecord.Predicate) {
-				continue
+			if maxFanout > 0 {
+				sort.Strings(factIDs)
 			}
-			score := e.graphExpansionScoreLocked(expandedSeeds, *factRecord, req.Temporal, index)
-			if score <= 0 {
-				continue
+			reason := "graph_expansion"
+			if hop > 1 {
+				reason = "graph_expansion_bfs"
 			}
-			if req.MinScore != nil && score < *req.MinScore {
-				continue
+			for _, id := range factIDs {
+				fact := e.facts[id]
+				factRecord := e.factVersionAt(fact, req.Temporal, index)
+				if factRecord == nil || seenHits["fact:"+factRecord.ID] || factRecord.SpaceID != spaceID || !e.matchesScopeForFact(*factRecord, req.Scope, req.Temporal, index) {
+					continue
+				}
+				if len(req.Predicates) > 0 && !slices.Contains(req.Predicates, factRecord.Predicate) {
+					continue
+				}
+				score, bestSeed := e.graphExpansionScoreWithSeedLocked(currentSeeds, *factRecord, req.Temporal, index, fanoutUsed, maxFanout)
+				if score <= 0 {
+					continue
+				}
+				if maxFanout > 0 && bestSeed != "" {
+					fanoutUsed[bestSeed]++
+				}
+				hits = append(hits, SearchHit{
+					HitID:       "hit_" + factRecord.ID,
+					HitType:     "fact",
+					RecordID:    factRecord.ID,
+					Score:       score,
+					MatchedText: factRecord.ValueText,
+					Reasons:     []string{reason},
+				})
+				seenHits["fact:"+factRecord.ID] = true
+				if hop < maxHops {
+					addGraphSeeds(nextSeeds, score, factRecord.ID, e.canonicalEntityIDAtLocked(factRecord.SubjectID, req.Temporal, index), e.canonicalEntityIDAtLocked(factRecord.ObjectID, req.Temporal, index))
+					addGraphSeeds(nextSeeds, score, factRecord.SupportingEpisodeIDs...)
+				}
 			}
-			hits = append(hits, SearchHit{
-				HitID:       "hit_" + factRecord.ID,
-				HitType:     "fact",
-				RecordID:    factRecord.ID,
-				Score:       score,
-				MatchedText: factRecord.ValueText,
-				Reasons:     []string{"graph_expansion_bfs"},
-			})
-			seenHits["fact:"+factRecord.ID] = true
+			currentSeeds = nextSeeds
 		}
 	}
+
+	if useRRF && len(hits) > 0 {
+		lexicalRank := make([]SearchHit, 0, len(hits))
+		ftsRank := make([]SearchHit, 0, len(hits))
+		graphRank := make([]SearchHit, 0, len(hits))
+		for _, h := range hits {
+			isGraph := slices.Contains(h.Reasons, "graph_expansion") || slices.Contains(h.Reasons, "graph_expansion_bfs")
+			if isGraph {
+				graphRank = append(graphRank, h)
+			} else if !slices.Contains(h.Reasons, "native_fulltext") {
+				lexicalRank = append(lexicalRank, h)
+			}
+			label := hitTypeToNativeLabel(h.HitType)
+			if label != "" && hasNativeSearchCandidate(nativeScores, label, h.RecordID) {
+				fh := h
+				fh.Score = nativeScores[nativeSearchCandidateKey(label, h.RecordID)]
+				ftsRank = append(ftsRank, fh)
+			}
+		}
+		orderHitKeys := func(list []SearchHit) []string {
+			sort.SliceStable(list, func(i, j int) bool {
+				if list[i].Score == list[j].Score {
+					return list[i].RecordID < list[j].RecordID
+				}
+				return list[i].Score > list[j].Score
+			})
+			keys := make([]string, len(list))
+			for i, h := range list {
+				keys[i] = h.HitType + ":" + h.RecordID
+			}
+			return keys
+		}
+		arms := map[string][]string{
+			"lexical": orderHitKeys(lexicalRank),
+			"fts":     orderHitKeys(ftsRank),
+			"graph":   orderHitKeys(graphRank),
+		}
+		rrfScores := rankSpaceRRF(arms, req.Ranking.ArmBoosts)
+		for i := range hits {
+			h := &hits[i]
+			key := h.HitType + ":" + h.RecordID
+			base := rrfScores[key]
+			switch h.HitType {
+			case "fact":
+				base += 0.4
+			case "episode":
+				base += 0.2
+			}
+			if slices.Contains(h.Reasons, "anchor_match") {
+				base += 0.15
+			}
+			if slices.Contains(h.Reasons, "predicate_filter") {
+				base += 0.1
+			}
+			h.Score = base
+			h.Reasons = append(h.Reasons, "rrf_fusion")
+		}
+	}
+
+	e.applySignalBoostsLocked(hits, req.Ranking, req.Temporal, index)
 
 	sort.SliceStable(hits, func(i, j int) bool {
 		if hits[i].Score == hits[j].Score {
@@ -267,6 +350,18 @@ func (e *engine) Search(ctx context.Context, req SearchRequest) (*SearchResponse
 		}
 		return hits[i].Score > hits[j].Score
 	})
+
+	hits = e.applyRerankerLocked(hits, req, spaceID, index)
+
+	if req.MinScore != nil {
+		filtered := hits[:0]
+		for _, h := range hits {
+			if h.Score >= *req.MinScore {
+				filtered = append(filtered, h)
+			}
+		}
+		hits = filtered
+	}
 
 	hitsPage, nextCursor, err := paginate(hits, offset, req.Page.Limit)
 	if err != nil {
@@ -329,7 +424,7 @@ func (e *engine) searchCorpusStats(types []string, req SearchRequest, spaceID st
 			if len(anchorIDs) > 0 && !matchesAnchors(anchorIDs, append([]string{factRecord.ID, e.canonicalEntityIDAtLocked(factRecord.SubjectID, req.Temporal, index), e.canonicalEntityIDAtLocked(factRecord.ObjectID, req.Temporal, index)}, factRecord.SupportingEpisodeIDs...)...) {
 				continue
 			}
-			observe(factRecord.ValueText + " " + factRecord.Predicate + " " + factRecord.SubjectID + " " + factRecord.ObjectID)
+			observe(e.factSearchTextLocked(*factRecord, req.Temporal, index))
 		}
 	}
 	if slices.Contains(types, "episode") && len(req.Predicates) == 0 {
@@ -411,17 +506,35 @@ func addGraphSeeds(seeds map[string]float64, score float64, ids ...string) {
 	}
 }
 
-// graphExpansionScoreLocked scores a fact against graph seeds using the
-// canonical forms of its endpoints, so an expansion seeded from the canonical
-// entity reaches facts stored against a merged duplicate.
-func (e *engine) graphExpansionScoreLocked(seeds map[string]float64, fact Fact, filter TemporalFilter, index *temporalIndex) float64 {
+// graphExpansionScoreWithSeedLocked scores a fact against unsaturated graph
+// seeds using the canonical forms of its endpoints, returning both the best
+// score and the highest-scoring unsaturated seed ID.
+func (e *engine) graphExpansionScoreWithSeedLocked(seeds map[string]float64, fact Fact, filter TemporalFilter, index *temporalIndex, fanoutUsed map[string]int, maxFanout int) (float64, string) {
 	best := 0.0
+	bestSeed := ""
 	for _, id := range append([]string{e.canonicalEntityIDAtLocked(fact.SubjectID, filter, index), e.canonicalEntityIDAtLocked(fact.ObjectID, filter, index)}, fact.SupportingEpisodeIDs...) {
+		if maxFanout > 0 && id != "" && fanoutUsed[id] >= maxFanout {
+			continue
+		}
 		if score := seeds[id] * 0.45; score > best {
 			best = score
+			bestSeed = id
 		}
 	}
-	return best
+	return best, bestSeed
+}
+
+func hitTypeToNativeLabel(hitType string) string {
+	switch hitType {
+	case "fact":
+		return "Fact"
+	case "episode":
+		return "Episode"
+	case "entity":
+		return "Entity"
+	default:
+		return ""
+	}
 }
 
 func matchSearchWithStats(mode SearchMode, query, text string, stats *sparseCorpusStats) (bool, float64, string) {

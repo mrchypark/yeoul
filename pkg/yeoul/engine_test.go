@@ -223,25 +223,47 @@ func TestSearchExpandsFromEntityHitToAdjacentFact(t *testing.T) {
 	if err != nil {
 		t.Fatalf("assert fact: %v", err)
 	}
+	thirdEntity, err := eng.UpsertEntity(ctx, EntityInput{ID: "channel:ops", Type: "Channel", CanonicalName: "Ops Channel"})
+	if err != nil {
+		t.Fatalf("upsert channel: %v", err)
+	}
 	secondHop, err := eng.AssertFact(ctx, FactInput{
 		ID:                   "fact:graph-aware-hop2",
 		Predicate:            "HAS_CHANNEL",
 		SubjectID:            team.ID,
+		ObjectID:             thirdEntity.ID,
 		ValueText:            "slack channel",
 		SupportingEpisodeIDs: []string{episode.EpisodeID},
 	})
 	if err != nil {
 		t.Fatalf("assert second-hop fact: %v", err)
 	}
+	episode2, err := eng.IngestEpisode(ctx, EpisodeInput{Kind: "note", Content: "ops rotation note"})
+	if err != nil {
+		t.Fatalf("ingest second episode: %v", err)
+	}
+	thirdHop, err := eng.AssertFact(ctx, FactInput{
+		ID:                   "fact:graph-aware-hop3",
+		Predicate:            "ONCALL_ROTATION",
+		SubjectID:            thirdEntity.ID,
+		ValueText:            "pagerduty schedule",
+		SupportingEpisodeIDs: []string{episode2.EpisodeID},
+	})
+	if err != nil {
+		t.Fatalf("assert third-hop fact: %v", err)
+	}
 
 	resp, err := eng.Search(ctx, SearchRequest{QueryText: "GraphAwareNeedle"})
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
-	if !searchHitHasReason(resp.Hits, fact.ID, "graph_expansion") {
+	if !searchHitHasReason(resp.Hits, fact.ID, "hybrid_keyword_match") {
+		t.Fatalf("expected direct fact hit via enriched entity name, got %#v", resp.Hits)
+	}
+	if !searchHitHasReason(resp.Hits, secondHop.ID, "graph_expansion") {
 		t.Fatalf("expected adjacent fact graph expansion hit, got %#v", resp.Hits)
 	}
-	if !searchHitHasReason(resp.Hits, secondHop.ID, "graph_expansion_bfs") {
+	if !searchHitHasReason(resp.Hits, thirdHop.ID, "graph_expansion_bfs") {
 		t.Fatalf("expected second-hop fact graph expansion hit, got %#v", resp.Hits)
 	}
 }

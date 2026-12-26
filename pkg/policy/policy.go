@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -103,6 +104,10 @@ type SearchRecipe struct {
 	Extensions map[string]any `yaml:"extensions" json:"extensions,omitempty"`
 }
 
+// supportedRecipeRankingKeys lists the ranking weight keys wired to
+// yeoul.SearchRanking. Unknown keys are rejected by ValidateSearchRecipe.
+var supportedRecipeRankingKeys = []string{"recency_weight", "confidence_weight", "proof_count_weight", "mmr_lambda"}
+
 // supportedRecipeFilterKeys lists the recipe filters that map to real request
 // fields. Any other filter is rejected instead of being silently accepted.
 var supportedRecipeFilterKeys = []string{"fact_status", "window_days", "predicate"}
@@ -111,9 +116,7 @@ var supportedRecipeFilterKeys = []string{"fact_status", "window_days", "predicat
 var supportedRecipeStrategies = []string{"hybrid", "fulltext", "neighborhood", "predicate_subject_lookup"}
 
 // supportedRecipeExpandKeys lists the recipe expand settings that map to real
-// request fields. "hops" is accepted as advisory metadata for backward
-// compatibility: it is validated when present but never applied to the search
-// request, so a recipe that carries it keeps loading.
+// request fields.
 var supportedRecipeExpandKeys = []string{"entity_types", "hops"}
 
 // supportedRecipeFactStatuses lists the fact lifecycle states a recipe filter
@@ -121,11 +124,10 @@ var supportedRecipeExpandKeys = []string{"entity_types", "hops"}
 var supportedRecipeFactStatuses = []string{"active", "superseded", "retracted"}
 
 // expandSettingStrategies maps each supported expand setting to the strategies
-// that actually apply it. applySearchRecipe reads entity_types only inside the
-// neighborhood branch, so declaring it elsewhere would pass validation while
-// execution silently ignored it.
+// that actually apply it.
 var expandSettingStrategies = map[string][]string{
 	"entity_types": {"neighborhood"},
+	"hops":         {"hybrid", "neighborhood", "predicate_subject_lookup"},
 }
 
 // ValidateSearchRecipe reports recipe controls that the runtime does not
@@ -135,8 +137,21 @@ var expandSettingStrategies = map[string][]string{
 // malformed value is rejected here and never silently skipped at execution.
 func ValidateSearchRecipe(name string, recipe SearchRecipe) []string {
 	var issues []string
-	if len(recipe.Ranking) > 0 {
-		issues = append(issues, fmt.Sprintf("recipe %q declares ranking weights, which are not supported", name))
+	for _, key := range slices.Sorted(maps.Keys(recipe.Ranking)) {
+		if !slices.Contains(supportedRecipeRankingKeys, key) {
+			issues = append(issues, fmt.Sprintf("recipe %q declares unsupported ranking weight %q", name, key))
+			continue
+		}
+		val := recipe.Ranking[key]
+		if key == "mmr_lambda" {
+			if math.IsNaN(val) || math.IsInf(val, 0) || val <= 0 || val > 1 {
+				issues = append(issues, fmt.Sprintf("recipe %q declares out-of-range ranking weight %q (%v); must be in (0, 1]", name, key, val))
+			}
+			continue
+		}
+		if math.IsNaN(val) || math.IsInf(val, 0) || val < 0 || val > 1 {
+			issues = append(issues, fmt.Sprintf("recipe %q declares out-of-range ranking weight %q (%v); must be in [0, 1]", name, key, val))
+		}
 	}
 	for _, key := range sortedKeys(recipe.Filters) {
 		if !slices.Contains(supportedRecipeFilterKeys, key) {
@@ -156,8 +171,7 @@ func ValidateSearchRecipe(name string, recipe SearchRecipe) []string {
 			issues = append(issues, fmt.Sprintf("recipe %q declares invalid expand setting %q: %v", name, key, err))
 			continue
 		}
-		// Only keys that map to a real request field are strategy-checked.
-		// Advisory keys such as hops are validated for shape but never applied.
+		// Check that the strategy actually executes the declared expand key.
 		strategies, applied := expandSettingStrategies[key]
 		if applied && !slices.Contains(strategies, recipe.Strategy) {
 			issues = append(issues, fmt.Sprintf("recipe %q declares expand setting %q, which the %q strategy does not apply", name, key, recipe.Strategy))
@@ -168,8 +182,7 @@ func ValidateSearchRecipe(name string, recipe SearchRecipe) []string {
 
 // validateRecipeExpandValue checks the value shape of a supported expand key.
 // The accepted shapes match what applySearchRecipe can execute, so validation
-// and execution can never disagree about a control. Advisory keys such as
-// hops are still shape-checked even though execution ignores their value.
+// and execution can never disagree about a control.
 func validateRecipeExpandValue(key string, recipe SearchRecipe) error {
 	switch key {
 	case "entity_types":
@@ -270,9 +283,8 @@ func RecipeEntityTypes(recipe SearchRecipe) ([]string, bool, error) {
 }
 
 // RecipeHops returns the expand.hops value declared by the recipe. The bool
-// reports whether the recipe declares the setting at all. hops is advisory
-// metadata: execution never applies it, but a declared value must still be a
-// non-negative integer so a malformed recipe cannot pass validation.
+// reports whether the recipe declares the setting at all. Valid values are 1..4,
+// matching yeoul.SearchRanking.GraphHops.
 func RecipeHops(recipe SearchRecipe) (int, bool, error) {
 	raw, ok := recipe.Expand["hops"]
 	if !ok {
@@ -282,8 +294,8 @@ func RecipeHops(recipe SearchRecipe) (int, bool, error) {
 	if err != nil {
 		return 0, true, err
 	}
-	if hops < 0 {
-		return 0, true, fmt.Errorf("must not be negative, found %d", hops)
+	if hops < 1 || hops > 4 {
+		return 0, true, fmt.Errorf("must be between 1 and 4, found %d", hops)
 	}
 	return hops, true, nil
 }
