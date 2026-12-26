@@ -282,9 +282,22 @@ func (e *engine) applyRerankerLocked(hits []SearchHit, req SearchRequest, spaceI
 			return hits[i].Score > hits[j].Score
 		})
 	case SearchRerankEpisodeMentions:
+		var entityMentions map[string]int
+		for _, hit := range hits {
+			if hit.HitType == "entity" {
+				entityMentions = e.precomputeEntityMentionCountsLocked(spaceID, req.Scope, req.Temporal, index)
+				break
+			}
+		}
 		counts := make([]int, len(hits))
 		for i, hit := range hits {
-			counts[i] = e.hitMentionCountLocked(hit, spaceID, req.Scope, req.Temporal, index)
+			switch hit.HitType {
+			case "entity":
+				canon := e.canonicalEntityIDAtLocked(hit.RecordID, req.Temporal, index)
+				counts[i] = entityMentions[canon]
+			default:
+				counts[i] = e.hitMentionCountLocked(hit, spaceID, req.Scope, req.Temporal, index)
+			}
 			hits[i].Reasons = append(hits[i].Reasons, "rerank_episode_mentions")
 		}
 		order := make([]int, len(hits))
@@ -438,29 +451,74 @@ func (e *engine) hitMentionCountLocked(hit SearchHit, spaceID string, scope Scop
 	}
 }
 
-// applySinglePassMMR applies Graphiti's single-pass non-iterative MMR:
+func (e *engine) precomputeEntityMentionCountsLocked(spaceID string, scope ScopeFilter, filter TemporalFilter, index *temporalIndex) map[string]int {
+	episodesByEntity := make(map[string]map[string]struct{})
+	add := func(entID, epID string) {
+		if entID == "" || epID == "" {
+			return
+		}
+		if episodesByEntity[entID] == nil {
+			episodesByEntity[entID] = make(map[string]struct{})
+		}
+		episodesByEntity[entID][epID] = struct{}{}
+	}
+	for _, fact := range e.facts {
+		ver := e.factVersionAt(fact, filter, index)
+		if ver == nil || ver.SpaceID != spaceID || !e.matchesScopeForFact(*ver, scope, filter, index) {
+			continue
+		}
+		subj := e.canonicalEntityIDAtLocked(ver.SubjectID, filter, index)
+		obj := e.canonicalEntityIDAtLocked(ver.ObjectID, filter, index)
+		for _, epID := range ver.SupportingEpisodeIDs {
+			add(subj, epID)
+			add(obj, epID)
+		}
+	}
+	for _, episode := range e.episodes {
+		if episode.SpaceID != spaceID || !e.episodeVisibleAt(episode, filter) || !matchesScopeForEpisode(episode, scope, e.sources) {
+			continue
+		}
+		for _, entID := range episode.MentionedEntityIDs {
+			add(e.canonicalEntityIDAtLocked(entID, filter, index), episode.ID)
+		}
+	}
+	counts := make(map[string]int, len(episodesByEntity))
+	for entID, eps := range episodesByEntity {
+		counts[entID] = len(eps)
+	}
+	return counts
+}
+
+// applySinglePassMMR applies Graphiti's single-pass non-iterative MMR over a
+// bounded top-K window (at most 200 hits) so broad queries cannot trigger O(H^2)
+// blowups under the engine read lock:
 // mmr(i) = lambda * rel_norm(i) + (lambda - 1) * max_{j != i} sim(i, j).
 func applySinglePassMMR(hits []SearchHit, lambda float64) {
 	if len(hits) == 0 {
 		return
 	}
-	if len(hits) == 1 {
-		if hits[0].Score > 0 {
-			hits[0].Score = lambda
+	const maxMMRWindow = 200
+	window := hits
+	if len(window) > maxMMRWindow {
+		window = hits[:maxMMRWindow]
+	}
+	if len(window) == 1 {
+		if window[0].Score > 0 {
+			window[0].Score = lambda
 		}
-		hits[0].Reasons = append(hits[0].Reasons, "rerank_mmr")
+		window[0].Reasons = append(window[0].Reasons, "rerank_mmr")
 		return
 	}
 	var maxRel float64
-	for _, h := range hits {
+	for _, h := range window {
 		if h.Score > maxRel {
 			maxRel = h.Score
 		}
 	}
-	normTexts := make([]string, len(hits))
-	vecs := make([]map[string]float64, len(hits))
-	norms := make([]float64, len(hits))
-	for i, h := range hits {
+	normTexts := make([]string, len(window))
+	vecs := make([]map[string]float64, len(window))
+	norms := make([]float64, len(window))
+	for i, h := range window {
 		normTexts[i] = strings.Join(strings.Fields(strings.ToLower(h.MatchedText)), " ")
 		v := charNgramVector(normTexts[i], 3)
 		vecs[i] = v
@@ -470,13 +528,13 @@ func applySinglePassMMR(hits []SearchHit, lambda float64) {
 		}
 		norms[i] = math.Sqrt(sum)
 	}
-	for i := range hits {
-		rel := hits[i].Score
+	for i := range window {
+		rel := window[i].Score
 		if maxRel > 0 {
 			rel /= maxRel
 		}
 		maxSim := 0.0
-		for j := range hits {
+		for j := range window {
 			if i == j {
 				continue
 			}
@@ -494,13 +552,13 @@ func applySinglePassMMR(hits []SearchHit, lambda float64) {
 				maxSim = sim
 			}
 		}
-		hits[i].Score = lambda*rel + (lambda-1.0)*maxSim
-		hits[i].Reasons = append(hits[i].Reasons, "rerank_mmr")
+		window[i].Score = lambda*rel + (lambda-1.0)*maxSim
+		window[i].Reasons = append(window[i].Reasons, "rerank_mmr")
 	}
-	sort.SliceStable(hits, func(i, j int) bool {
-		if hits[i].Score == hits[j].Score {
-			return hits[i].RecordID < hits[j].RecordID
+	sort.SliceStable(window, func(i, j int) bool {
+		if window[i].Score == window[j].Score {
+			return window[i].RecordID < window[j].RecordID
 		}
-		return hits[i].Score > hits[j].Score
+		return window[i].Score > window[j].Score
 	})
 }

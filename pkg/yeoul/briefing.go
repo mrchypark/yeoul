@@ -390,8 +390,12 @@ func extractBasedOnFactIDs(metadata map[string]any) []string {
 }
 
 func positiveOrDefault(v, fallback int) int {
+	const maxQueryLimit = 500
 	if v <= 0 {
 		return fallback
+	}
+	if v > maxQueryLimit {
+		return maxQueryLimit
 	}
 	return v
 }

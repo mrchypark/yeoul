@@ -82,6 +82,10 @@ func (c cli) run(ctx context.Context, args []string) error {
 		return c.runAdmin(ctx, args[1:])
 	case "bench":
 		return c.runBench(ctx, args[1:])
+	case "export-tree":
+		return c.runExportTree(ctx, args[1:])
+	case "mcp":
+		return c.runMCP(ctx, args[1:])
 	default:
 		return &usageError{message: fmt.Sprintf("unknown command %q\n\n%s", args[0], rootUsage())}
 	}
@@ -118,6 +122,8 @@ Usage:
   yeoul policy show --path PATH [--json]
   yeoul policy list-recipes --path PATH [--json]
   yeoul index build --db PATH --root DIR [--json]
+  yeoul export-tree --db PATH --out DIR [--space ID] [--read-only-files] [--json]
+  yeoul mcp --db PATH [--read-only] [--create] [--space ID]
   yeoul index rebuild --db PATH --root DIR [--json]
   yeoul index status --root DIR [--json]
   yeoul index verify --db PATH --root DIR [--json]

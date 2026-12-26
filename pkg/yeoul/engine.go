@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -957,6 +958,11 @@ func (e *engine) ResolveEntity(ctx context.Context, req EntityResolveRequest) (*
 	if strings.TrimSpace(req.CanonicalName) == "" && strings.TrimSpace(req.StableKey) == "" {
 		return nil, errorf(ErrInputInvalid, "canonical_name or stable_key is required", map[string]any{"field": "canonical_name"}, nil)
 	}
+	if req.IncludeFuzzy {
+		if math.IsNaN(req.FuzzyThreshold) || math.IsInf(req.FuzzyThreshold, 0) || req.FuzzyThreshold < 0 || req.FuzzyThreshold > 1 {
+			return nil, errorf(ErrInputInvalid, "fuzzy_threshold must be in [0, 1]", map[string]any{"fuzzy_threshold": req.FuzzyThreshold}, nil)
+		}
+	}
 
 	e.mu.RLock()
 	defer e.mu.RUnlock()
@@ -983,7 +989,17 @@ func (e *engine) ResolveEntity(ctx context.Context, req EntityResolveRequest) (*
 		resolutions = append(resolutions, resolution{entity: entity, drift: drift})
 	}
 
-	if len(resolutions) == 0 {
+	exactIDs := make(map[string]struct{}, len(resolutions))
+	for _, item := range resolutions {
+		exactIDs[item.entity.ID] = struct{}{}
+	}
+
+	var fuzzyMatches []FuzzyEntityMatch
+	if req.IncludeFuzzy {
+		fuzzyMatches = e.resolveFuzzyEntitiesLocked(spaceID, req, exactIDs)
+	}
+
+	if len(resolutions) == 0 && len(fuzzyMatches) == 0 {
 		return nil, errorf(ErrEntityNotFound, "no entity matches the requested identity", map[string]any{
 			"namespace":      req.Namespace,
 			"type":           req.Type,
@@ -996,8 +1012,9 @@ func (e *engine) ResolveEntity(ctx context.Context, req EntityResolveRequest) (*
 	sort.Slice(resolutions, func(i, j int) bool { return resolutions[i].entity.ID < resolutions[j].entity.ID })
 
 	response := &EntityResolveResponse{
-		Matches: make([]Entity, 0, len(resolutions)),
-		Drifted: make([]Entity, 0, len(resolutions)),
+		Matches:      make([]Entity, 0, len(resolutions)),
+		Drifted:      make([]Entity, 0, len(resolutions)),
+		FuzzyMatches: fuzzyMatches,
 	}
 	for _, item := range resolutions {
 		response.Matches = append(response.Matches, *cloneEntity(item.entity))

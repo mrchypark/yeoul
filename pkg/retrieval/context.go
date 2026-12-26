@@ -160,13 +160,21 @@ func BuildBriefingContext(resp yeoul.BriefingResponse, opts ContextOptions) Cont
 }
 
 func normalizeContextOptions(opts ContextOptions) (maxBlocks, maxTextRunes, maxTokens int) {
+	const (
+		maxAllowedBlocks = 256
+		maxAllowedRunes  = 16384
+	)
 	maxBlocks = opts.MaxBlocks
 	if maxBlocks <= 0 {
 		maxBlocks = 16
+	} else if maxBlocks > maxAllowedBlocks {
+		maxBlocks = maxAllowedBlocks
 	}
 	maxTextRunes = opts.MaxTextRunes
 	if maxTextRunes <= 0 {
 		maxTextRunes = 512
+	} else if maxTextRunes > maxAllowedRunes {
+		maxTextRunes = maxAllowedRunes
 	}
 	maxTokens = opts.MaxTokens
 	if maxTokens < 0 {
