@@ -227,6 +227,7 @@ func newFactRevision(id string, fact Fact, kind string, txTime time.Time) FactRe
 		RetractedAt:          fact.RetractedAt,
 		RetractionReason:     fact.RetractionReason,
 		SupportingEpisodeIDs: slices.Clone(fact.SupportingEpisodeIDs),
+		Tags:                 slices.Clone(fact.Tags),
 		Metadata:             cloneAnyMap(fact.Metadata),
 	}
 }
@@ -249,6 +250,7 @@ func (r FactRevision) toFact() Fact {
 		RetractedAt:          r.RetractedAt,
 		RetractionReason:     r.RetractionReason,
 		SupportingEpisodeIDs: slices.Clone(r.SupportingEpisodeIDs),
+		Tags:                 slices.Clone(r.Tags),
 		Metadata:             cloneAnyMap(r.Metadata),
 	}
 }
@@ -267,6 +269,7 @@ func newEntityRevision(id string, entity Entity, kind string, txTime time.Time) 
 		Type:          entity.Type,
 		CanonicalName: entity.CanonicalName,
 		Aliases:       slices.Clone(entity.Aliases),
+		Tags:          slices.Clone(entity.Tags),
 		Metadata:      cloneAnyMap(entity.Metadata),
 		CreatedAt:     entity.CreatedAt,
 		UpdatedAt:     entity.UpdatedAt,
@@ -281,6 +284,7 @@ func (r EntityRevision) toEntity() Entity {
 		Type:          r.Type,
 		CanonicalName: r.CanonicalName,
 		Aliases:       slices.Clone(r.Aliases),
+		Tags:          slices.Clone(r.Tags),
 		Metadata:      cloneAnyMap(r.Metadata),
 		CreatedAt:     r.CreatedAt,
 		UpdatedAt:     r.UpdatedAt,
@@ -296,6 +300,9 @@ func (e *engine) sourceVisibleAt(source Source, filter TemporalFilter) bool {
 
 func (e *engine) matchesScopeForFact(fact Fact, scope ScopeFilter, filter TemporalFilter, index *temporalIndex) bool {
 	if len(scope.FactStatus) > 0 && !slices.Contains(scope.FactStatus, fact.Status) {
+		return false
+	}
+	if !matchesScopeTags(fact.Tags, scope) {
 		return false
 	}
 	if len(scope.EntityTypes) > 0 {
@@ -323,14 +330,14 @@ func (e *engine) matchesScopeForFact(fact Fact, scope ScopeFilter, filter Tempor
 		return true
 	}
 	for _, episodeID := range fact.SupportingEpisodeIDs {
-		if episode, ok := e.episodes[episodeID]; ok && e.episodeVisibleAt(episode, filter) && matchesScopeForEpisode(episode, scope, e.sources) {
+		if episode, ok := e.episodes[episodeID]; ok && e.episodeVisibleAt(episode, filter) && matchesEpisodeGroupAndSource(episode, scope, e.sources) {
 			return true
 		}
 	}
 	return false
 }
 
-func matchesScopeForEpisode(episode Episode, scope ScopeFilter, sources map[string]Source) bool {
+func matchesEpisodeGroupAndSource(episode Episode, scope ScopeFilter, sources map[string]Source) bool {
 	source, ok := sources[episode.SourceID]
 	if !ok || source.SpaceID != episode.SpaceID {
 		return false
@@ -345,6 +352,16 @@ func matchesScopeForEpisode(episode Episode, scope ScopeFilter, sources map[stri
 		if !slices.Contains(scope.SourceKinds, source.Kind) {
 			return false
 		}
+	}
+	return true
+}
+
+func matchesScopeForEpisode(episode Episode, scope ScopeFilter, sources map[string]Source) bool {
+	if !matchesEpisodeGroupAndSource(episode, scope, sources) {
+		return false
+	}
+	if !matchesScopeTags(episode.Tags, scope) {
+		return false
 	}
 	return true
 }

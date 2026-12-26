@@ -29,6 +29,8 @@ type Engine interface {
 	Timeline(ctx context.Context, req TimelineRequest) (*TimelineResponse, error)
 	Provenance(ctx context.Context, req ProvenanceRequest) (*ProvenanceResponse, error)
 	ResolveEntity(ctx context.Context, req EntityResolveRequest) (*EntityResolveResponse, error)
+	Briefing(ctx context.Context, req BriefingRequest) (*BriefingResponse, error)
+	ReflectWorklist(ctx context.Context, req ReflectWorklistRequest) (*ReflectWorklistResponse, error)
 
 	GetEpisode(ctx context.Context, id string) (*Episode, error)
 	GetEntity(ctx context.Context, id string) (*Entity, error)
@@ -106,15 +108,17 @@ type SourceInput struct {
 }
 
 type EpisodeInput struct {
-	ID         string         `json:"id,omitempty"`
-	SpaceID    string         `json:"space_id,omitempty"`
-	Kind       string         `json:"kind"`
-	Content    string         `json:"content"`
-	SourceID   string         `json:"source_id,omitempty"`
-	Source     SourceInput    `json:"source,omitempty"`
-	GroupID    string         `json:"group_id,omitempty"`
-	ObservedAt time.Time      `json:"observed_at,omitempty"`
-	Metadata   map[string]any `json:"metadata,omitempty"`
+	ID                 string         `json:"id,omitempty"`
+	SpaceID            string         `json:"space_id,omitempty"`
+	Kind               string         `json:"kind"`
+	Content            string         `json:"content"`
+	SourceID           string         `json:"source_id,omitempty"`
+	Source             SourceInput    `json:"source,omitempty"`
+	GroupID            string         `json:"group_id,omitempty"`
+	MentionedEntityIDs []string       `json:"mentioned_entity_ids,omitempty"`
+	Tags               []string       `json:"tags,omitempty"`
+	ObservedAt         time.Time      `json:"observed_at,omitempty"`
+	Metadata           map[string]any `json:"metadata,omitempty"`
 }
 
 type EntityInput struct {
@@ -125,6 +129,7 @@ type EntityInput struct {
 	CanonicalName string         `json:"canonical_name"`
 	StableKey     string         `json:"stable_key,omitempty"`
 	Aliases       []string       `json:"aliases,omitempty"`
+	Tags          []string       `json:"tags,omitempty"`
 	Metadata      map[string]any `json:"metadata,omitempty"`
 }
 
@@ -142,6 +147,7 @@ type FactInput struct {
 	ObservedAt           time.Time      `json:"observed_at,omitempty"`
 	SupportingEpisodeIDs []string       `json:"supporting_episode_ids,omitempty"`
 	Cardinality          string         `json:"cardinality,omitempty"`
+	Tags                 []string       `json:"tags,omitempty"`
 	Metadata             map[string]any `json:"metadata,omitempty"`
 }
 
@@ -156,15 +162,17 @@ type Source struct {
 }
 
 type Episode struct {
-	ID         string         `json:"id"`
-	SpaceID    string         `json:"space_id,omitempty"`
-	Kind       string         `json:"kind"`
-	Content    string         `json:"content"`
-	SourceID   string         `json:"source_id,omitempty"`
-	GroupID    string         `json:"group_id,omitempty"`
-	ObservedAt time.Time      `json:"observed_at,omitempty"`
-	IngestedAt time.Time      `json:"ingested_at"`
-	Metadata   map[string]any `json:"metadata,omitempty"`
+	ID                 string         `json:"id"`
+	SpaceID            string         `json:"space_id,omitempty"`
+	Kind               string         `json:"kind"`
+	Content            string         `json:"content"`
+	SourceID           string         `json:"source_id,omitempty"`
+	GroupID            string         `json:"group_id,omitempty"`
+	MentionedEntityIDs []string       `json:"mentioned_entity_ids,omitempty"`
+	Tags               []string       `json:"tags,omitempty"`
+	ObservedAt         time.Time      `json:"observed_at,omitempty"`
+	IngestedAt         time.Time      `json:"ingested_at"`
+	Metadata           map[string]any `json:"metadata,omitempty"`
 }
 
 type Entity struct {
@@ -174,6 +182,7 @@ type Entity struct {
 	Type          string         `json:"type"`
 	CanonicalName string         `json:"canonical_name"`
 	Aliases       []string       `json:"aliases,omitempty"`
+	Tags          []string       `json:"tags,omitempty"`
 	Metadata      map[string]any `json:"metadata,omitempty"`
 	CreatedAt     time.Time      `json:"created_at"`
 	UpdatedAt     time.Time      `json:"updated_at"`
@@ -196,6 +205,7 @@ type Fact struct {
 	RetractedAt          time.Time      `json:"retracted_at,omitempty"`
 	RetractionReason     string         `json:"retraction_reason,omitempty"`
 	SupportingEpisodeIDs []string       `json:"supporting_episode_ids,omitempty"`
+	Tags                 []string       `json:"tags,omitempty"`
 	Metadata             map[string]any `json:"metadata,omitempty"`
 }
 
@@ -225,6 +235,7 @@ type FactRevision struct {
 	RetractedAt          time.Time      `json:"retracted_at,omitempty"`
 	RetractionReason     string         `json:"retraction_reason,omitempty"`
 	SupportingEpisodeIDs []string       `json:"supporting_episode_ids,omitempty"`
+	Tags                 []string       `json:"tags,omitempty"`
 	Metadata             map[string]any `json:"metadata,omitempty"`
 }
 
@@ -238,6 +249,7 @@ type EntityRevision struct {
 	Type          string         `json:"type"`
 	CanonicalName string         `json:"canonical_name"`
 	Aliases       []string       `json:"aliases,omitempty"`
+	Tags          []string       `json:"tags,omitempty"`
 	Metadata      map[string]any `json:"metadata,omitempty"`
 	CreatedAt     time.Time      `json:"created_at"`
 	UpdatedAt     time.Time      `json:"updated_at"`
@@ -279,12 +291,24 @@ type QueryMeta struct {
 	Tags      map[string]string `json:"tags,omitempty"`
 }
 
+// TagGroupFilter represents a recursive boolean AST over record tags.
+// Each node must specify exactly one of Tag, Any, All, or Not.
+type TagGroupFilter struct {
+	Tag string           `json:"tag,omitempty"`
+	Any []TagGroupFilter `json:"any,omitempty"`
+	All []TagGroupFilter `json:"all,omitempty"`
+	Not *TagGroupFilter  `json:"not,omitempty"`
+}
+
 type ScopeFilter struct {
-	GroupIDs    []string `json:"group_ids,omitempty"`
-	SourceKinds []string `json:"source_kinds,omitempty"`
-	SourceIDs   []string `json:"source_ids,omitempty"`
-	EntityTypes []string `json:"entity_types,omitempty"`
-	FactStatus  []string `json:"fact_status,omitempty"`
+	GroupIDs    []string        `json:"group_ids,omitempty"`
+	SourceKinds []string        `json:"source_kinds,omitempty"`
+	SourceIDs   []string        `json:"source_ids,omitempty"`
+	EntityTypes []string        `json:"entity_types,omitempty"`
+	FactStatus  []string        `json:"fact_status,omitempty"`
+	Tags        []string        `json:"tags,omitempty"`
+	TagsMatch   string          `json:"tags_match,omitempty"`
+	TagGroup    *TagGroupFilter `json:"tag_group,omitempty"`
 }
 
 type TemporalFilter struct {

@@ -1081,21 +1081,35 @@ func (m *managedEngine) Search(ctx context.Context, req SearchRequest) (*SearchR
 			return nil, errorf(ErrStorageFailed, "read managed Rhiza search candidates", nil, err)
 		}
 		var depKeys []rhizastore.RecordKey
-		for _, rec := range rows {
-			if rec.Kind != "Fact" {
-				continue
+		for _, anchorID := range req.AnchorIDs {
+			if anchorID != "" {
+				depKeys = append(depKeys, rhizastore.RecordKey{Kind: "Entity", ID: anchorID})
 			}
-			var f Fact
-			if err := json.Unmarshal([]byte(rec.Payload), &f); err == nil {
-				if f.SubjectID != "" {
-					depKeys = append(depKeys, rhizastore.RecordKey{Kind: "Entity", ID: f.SubjectID})
+		}
+		for _, rec := range rows {
+			switch rec.Kind {
+			case "Fact":
+				var f Fact
+				if err := json.Unmarshal([]byte(rec.Payload), &f); err == nil {
+					if f.SubjectID != "" {
+						depKeys = append(depKeys, rhizastore.RecordKey{Kind: "Entity", ID: f.SubjectID})
+					}
+					if f.ObjectID != "" {
+						depKeys = append(depKeys, rhizastore.RecordKey{Kind: "Entity", ID: f.ObjectID})
+					}
+					for _, epID := range f.SupportingEpisodeIDs {
+						if epID != "" {
+							depKeys = append(depKeys, rhizastore.RecordKey{Kind: "Episode", ID: epID})
+						}
+					}
 				}
-				if f.ObjectID != "" {
-					depKeys = append(depKeys, rhizastore.RecordKey{Kind: "Entity", ID: f.ObjectID})
-				}
-				for _, epID := range f.SupportingEpisodeIDs {
-					if epID != "" {
-						depKeys = append(depKeys, rhizastore.RecordKey{Kind: "Episode", ID: epID})
+			case "Episode":
+				var ep Episode
+				if err := json.Unmarshal([]byte(rec.Payload), &ep); err == nil {
+					for _, entID := range ep.MentionedEntityIDs {
+						if entID != "" {
+							depKeys = append(depKeys, rhizastore.RecordKey{Kind: "Entity", ID: entID})
+						}
 					}
 				}
 			}
@@ -1129,7 +1143,7 @@ func (m *managedEngine) Search(ctx context.Context, req SearchRequest) (*SearchR
 }
 
 func (m *managedEngine) LookupFacts(ctx context.Context, req FactLookupRequest) (*FactLookupResponse, error) {
-	eng, _, err := m.hydrateKinds(ctx, []string{"Fact", "FactRevision", "Entity", "EntityRevision", "Episode"})
+	eng, _, err := m.hydrateKinds(ctx, []string{"Source", "Fact", "FactRevision", "Entity", "EntityRevision", "Episode"})
 	if err != nil {
 		return nil, err
 	}
@@ -1166,6 +1180,30 @@ func (m *managedEngine) ResolveEntity(ctx context.Context, req EntityResolveRequ
 		return nil, err
 	}
 	return eng.ResolveEntity(ctx, req)
+}
+
+func (m *managedEngine) Briefing(ctx context.Context, req BriefingRequest) (*BriefingResponse, error) {
+	kinds := []string{"Source", "Episode", "Entity", "Fact"}
+	if temporalFilterSet(req.Temporal) {
+		kinds = append(kinds, "FactRevision", "EntityRevision")
+	}
+	eng, _, err := m.hydrateKinds(ctx, kinds)
+	if err != nil {
+		return nil, err
+	}
+	return eng.Briefing(ctx, req)
+}
+
+func (m *managedEngine) ReflectWorklist(ctx context.Context, req ReflectWorklistRequest) (*ReflectWorklistResponse, error) {
+	kinds := []string{"Source", "Episode", "Entity", "Fact"}
+	if temporalFilterSet(req.Temporal) {
+		kinds = append(kinds, "FactRevision", "EntityRevision")
+	}
+	eng, _, err := m.hydrateKinds(ctx, kinds)
+	if err != nil {
+		return nil, err
+	}
+	return eng.ReflectWorklist(ctx, req)
 }
 
 func (m *managedEngine) Snapshot(ctx context.Context) (*DatabaseSnapshot, error) {

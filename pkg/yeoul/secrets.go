@@ -126,6 +126,8 @@ func episodeSecretFields(input EpisodeInput) []secretField {
 		{path: "episode.source.uri", value: input.Source.URI},
 		{path: "episode.source.external_ref", value: input.Source.ExternalRef},
 	}
+	fields = append(fields, textSecretFields("episode.mentioned_entity_ids", input.MentionedEntityIDs)...)
+	fields = append(fields, textSecretFields("episode.tags", input.Tags)...)
 	fields = append(fields, metadataSecretFields("episode.metadata", input.Metadata)...)
 	fields = append(fields, metadataSecretFields("episode.source.metadata", input.Source.Metadata)...)
 	return fields
@@ -143,6 +145,7 @@ func entitySecretFields(input EntityInput) []secretField {
 	for i, alias := range input.Aliases {
 		fields = append(fields, secretField{path: fmt.Sprintf("entity.aliases[%d]", i), value: alias})
 	}
+	fields = append(fields, textSecretFields("entity.tags", input.Tags)...)
 	fields = append(fields, metadataSecretFields("entity.metadata", input.Metadata)...)
 	return fields
 }
@@ -158,6 +161,7 @@ func factSecretFields(input FactInput) []secretField {
 		{path: "fact.status", value: input.Status},
 		{path: "fact.cardinality", value: input.Cardinality},
 	}
+	fields = append(fields, textSecretFields("fact.tags", input.Tags)...)
 	fields = append(fields, metadataSecretFields("fact.metadata", input.Metadata)...)
 	return fields
 }

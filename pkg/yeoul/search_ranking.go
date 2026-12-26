@@ -335,6 +335,14 @@ func (e *engine) shortestUndirectedHopDistancesLocked(center, spaceID string, sc
 			addEdge(obj, epID)
 		}
 	}
+	for _, episode := range e.episodes {
+		if episode.SpaceID != spaceID || !e.episodeVisibleAt(episode, filter) || !matchesScopeForEpisode(episode, scope, e.sources) {
+			continue
+		}
+		for _, entID := range episode.MentionedEntityIDs {
+			addEdge(episode.ID, e.canonicalEntityIDAtLocked(entID, filter, index))
+		}
+	}
 	dists := map[string]int{center: 0}
 	queue := []string{center}
 	for len(queue) > 0 {
@@ -408,6 +416,17 @@ func (e *engine) hitMentionCountLocked(hit SearchHit, spaceID string, scope Scop
 				e.canonicalEntityIDAtLocked(ver.ObjectID, filter, index) == canon {
 				for _, epID := range ver.SupportingEpisodeIDs {
 					episodes[epID] = struct{}{}
+				}
+			}
+		}
+		for _, episode := range e.episodes {
+			if episode.SpaceID != spaceID || !e.episodeVisibleAt(episode, filter) || !matchesScopeForEpisode(episode, scope, e.sources) {
+				continue
+			}
+			for _, entID := range episode.MentionedEntityIDs {
+				if e.canonicalEntityIDAtLocked(entID, filter, index) == canon {
+					episodes[episode.ID] = struct{}{}
+					break
 				}
 			}
 		}

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mrchypark/yeoul/pkg/retrieval"
 	"github.com/mrchypark/yeoul/pkg/yeoul"
 )
 
@@ -196,6 +197,53 @@ func (h *handler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 				req.Meta.RequestID = requestID
 				result, err := h.engine.Provenance(ctx, req)
 				return result, req.Meta.SpaceID, err
+			})
+			return
+		case "/v1/query/briefing":
+			h.query(w, r, requestID, func(ctx context.Context, body []byte) (any, string, error) {
+				var req yeoul.BriefingRequest
+				if err := decodeJSON(body, &req); err != nil {
+					return nil, "", err
+				}
+				req.Meta.RequestID = requestID
+				result, err := h.engine.Briefing(ctx, req)
+				return result, req.Meta.SpaceID, err
+			})
+			return
+		case "/v1/query/reflect-worklist":
+			h.query(w, r, requestID, func(ctx context.Context, body []byte) (any, string, error) {
+				var req yeoul.ReflectWorklistRequest
+				if err := decodeJSON(body, &req); err != nil {
+					return nil, "", err
+				}
+				req.Meta.RequestID = requestID
+				result, err := h.engine.ReflectWorklist(ctx, req)
+				return result, req.Meta.SpaceID, err
+			})
+			return
+		case "/v1/query/context":
+			h.query(w, r, requestID, func(ctx context.Context, body []byte) (any, string, error) {
+				var req contextQueryRequest
+				if err := decodeJSON(body, &req); err != nil {
+					return nil, "", err
+				}
+				if req.MaxBlocks < 0 || req.MaxTextRunes < 0 || req.MaxTokens < 0 {
+					return nil, req.Meta.SpaceID, &yeoul.Error{
+						Code:    yeoul.ErrInputInvalid,
+						Message: "max_blocks, max_text_runes, and max_tokens must be >= 0",
+					}
+				}
+				req.Meta.RequestID = requestID
+				sr, err := h.engine.Search(ctx, req.SearchRequest)
+				if err != nil {
+					return nil, req.Meta.SpaceID, err
+				}
+				bundle := retrieval.BuildContext(*sr, retrieval.ContextOptions{
+					MaxBlocks:    req.MaxBlocks,
+					MaxTextRunes: req.MaxTextRunes,
+					MaxTokens:    req.MaxTokens,
+				})
+				return bundle, req.Meta.SpaceID, nil
 			})
 			return
 		}
@@ -754,6 +802,12 @@ func (h *handler) writeData(w http.ResponseWriter, requestID, spaceID string, st
 	case *yeoul.TimelineResponse:
 		meta = mergeMeta(meta, value.Meta)
 	case *yeoul.ProvenanceResponse:
+		meta = mergeMeta(meta, value.Meta)
+	case *yeoul.BriefingResponse:
+		meta = mergeMeta(meta, value.Meta)
+	case *yeoul.ReflectWorklistResponse:
+		meta = mergeMeta(meta, value.Meta)
+	case retrieval.ContextBundle:
 		meta = mergeMeta(meta, value.Meta)
 	}
 	meta.RequestID = requestID

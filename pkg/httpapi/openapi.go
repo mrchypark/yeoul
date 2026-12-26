@@ -9,6 +9,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"github.com/mrchypark/yeoul/pkg/retrieval"
 	"github.com/mrchypark/yeoul/pkg/yeoul"
 )
 
@@ -75,8 +76,24 @@ type docNeighborhoodInput struct {
 type docTimelineInput struct {
 	Body yeoul.TimelineRequest `body:""`
 }
+type contextQueryRequest struct {
+	yeoul.SearchRequest
+	MaxBlocks    int `json:"max_blocks,omitempty"`
+	MaxTextRunes int `json:"max_text_runes,omitempty"`
+	MaxTokens    int `json:"max_tokens,omitempty"`
+}
+
 type docProvenanceInput struct {
 	Body yeoul.ProvenanceRequest `body:""`
+}
+type docBriefingInput struct {
+	Body yeoul.BriefingRequest `body:""`
+}
+type docReflectWorklistInput struct {
+	Body yeoul.ReflectWorklistRequest `body:""`
+}
+type docContextInput struct {
+	Body contextQueryRequest `body:""`
 }
 type healthData struct {
 	Status   string `json:"status"`
@@ -119,6 +136,9 @@ func newDocsHandler(requireAuth bool) http.Handler {
 	registerDoc[docNeighborhoodInput, docOutput[yeoul.NeighborhoodResponse]](api, "get-neighborhood", http.MethodPost, "/v1/query/neighborhood", security)
 	registerDoc[docTimelineInput, docOutput[yeoul.TimelineResponse]](api, "get-timeline", http.MethodPost, "/v1/query/timeline", security)
 	registerDoc[docProvenanceInput, docOutput[yeoul.ProvenanceResponse]](api, "get-provenance", http.MethodPost, "/v1/query/provenance", security)
+	registerDoc[docBriefingInput, docOutput[yeoul.BriefingResponse]](api, "get-briefing", http.MethodPost, "/v1/query/briefing", security)
+	registerDoc[docReflectWorklistInput, docOutput[yeoul.ReflectWorklistResponse]](api, "get-reflect-worklist", http.MethodPost, "/v1/query/reflect-worklist", security)
+	registerDoc[docContextInput, docOutput[retrieval.ContextBundle]](api, "get-context", http.MethodPost, "/v1/query/context", security)
 	return mux
 }
 

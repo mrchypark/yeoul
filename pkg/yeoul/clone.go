@@ -252,6 +252,8 @@ func firstNonEmpty(values ...string) string {
 
 func cloneEpisode(src Episode) *Episode {
 	dst := src
+	dst.MentionedEntityIDs = slices.Clone(src.MentionedEntityIDs)
+	dst.Tags = slices.Clone(src.Tags)
 	dst.Metadata = cloneAnyMap(src.Metadata)
 	return &dst
 }
@@ -259,6 +261,7 @@ func cloneEpisode(src Episode) *Episode {
 func cloneEntity(src Entity) *Entity {
 	dst := src
 	dst.Aliases = slices.Clone(src.Aliases)
+	dst.Tags = slices.Clone(src.Tags)
 	dst.Metadata = cloneAnyMap(src.Metadata)
 	return &dst
 }
@@ -266,6 +269,7 @@ func cloneEntity(src Entity) *Entity {
 func cloneFact(src Fact) *Fact {
 	dst := src
 	dst.SupportingEpisodeIDs = slices.Clone(src.SupportingEpisodeIDs)
+	dst.Tags = slices.Clone(src.Tags)
 	dst.Metadata = cloneAnyMap(src.Metadata)
 	return &dst
 }
@@ -273,6 +277,7 @@ func cloneFact(src Fact) *Fact {
 func cloneFactRevision(src FactRevision) *FactRevision {
 	dst := src
 	dst.SupportingEpisodeIDs = slices.Clone(src.SupportingEpisodeIDs)
+	dst.Tags = slices.Clone(src.Tags)
 	dst.Metadata = cloneAnyMap(src.Metadata)
 	return &dst
 }
@@ -280,6 +285,7 @@ func cloneFactRevision(src FactRevision) *FactRevision {
 func cloneEntityRevision(src EntityRevision) *EntityRevision {
 	dst := src
 	dst.Aliases = slices.Clone(src.Aliases)
+	dst.Tags = slices.Clone(src.Tags)
 	dst.Metadata = cloneAnyMap(src.Metadata)
 	return &dst
 }
