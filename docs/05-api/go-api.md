@@ -60,15 +60,15 @@ retry successfully validates canonical state. Preserve local artifacts and
 retry with the same backup configuration; do not remove the marker to bypass
 recovery validation.
 
-Rhiza v0.55.0 keeps archive compression and inline archive tails opt-in and
+Rhiza v0.55.1 keeps archive compression and inline archive tails opt-in and
 unsupported for Local and managed deployments; Yeoul leaves both disabled.
-v0.55.0 is for new clusters and fresh Local stores only. Start with an empty
+v0.55.1 is for new clusters and fresh Local stores only. Start with an empty
 data directory and a new archive prefix. Do not reuse an earlier release's
 WAL, shared archive, or Local backup archive. Preserve earlier installations
 for logical export with the matching old binaries, and do not mix peer
 versions or perform a rolling upgrade.
 
-The current source dependencies are Rhiza v0.55.0 and `latticedb-go` v0.19.0;
+The current source dependencies are Rhiza v0.55.1 and `latticedb-go` v0.19.0;
 Rhiza requires Go 1.27.5. Yeoul's managed HA deployment uses the embedded
 `managedruntime.OpenFromEnvironment` path: the operator preserves the Yeoul
 command and arguments and supplies the
