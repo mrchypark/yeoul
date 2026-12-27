@@ -416,7 +416,7 @@ func TestManagedBackendCloseWithHostOnlyIsSafe(t *testing.T) {
 func TestDecodeManagedProfileValidatesProtocolAndToken(t *testing.T) {
 	const valid = `{
   "ApplicationProtocol":"rhiza-managed-request-graph-append-only/v1",
-  "InitImage":"ghcr.io/mrchypark/rhiza-operator:v0.55.0",
+  "InitImage":"ghcr.io/mrchypark/rhiza-operator:v0.55.1",
   "PeerPort":9000,
   "EvidenceFormat":"rhiza-managed-request-graph-append-only/v1",
   "ProfileSecretName":"yeoul-runtime",
