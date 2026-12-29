@@ -71,6 +71,10 @@ jobs:
           RELEASE_TARGET: "${{ matrix.goos }}-${{ matrix.goarch }}"
         run: goreleaser build --snapshot --clean --single-target
 
+      - name: Verify release binary VCS stamp
+        if: matrix.goos == 'linux'
+        run: sh scripts/ci/check-release-vcs-stamp.sh --require-binaries
+
       - name: Smoke Yeoul memory guidance
         if: matrix.goos == 'linux'
         run: |

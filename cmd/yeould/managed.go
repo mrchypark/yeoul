@@ -137,15 +137,15 @@ func (r *managedRuntime) activate() error {
 		return errors.New("managed HTTP handler unavailable")
 	}
 	var guardHealth http.Handler
-	if r.guarded {
-		guard, ok := r.backend.(interface {
-			WithGuardProbe(http.Handler) http.Handler
-		})
-		if !ok {
-			return errors.New("managed guard probe unavailable")
-		}
+	if guard, ok := r.backend.(interface {
+		WithGuardProbe(http.Handler) http.Handler
+	}); ok {
 		handler = guard.WithGuardProbe(handler)
-		guardHealth = guard.WithGuardProbe(http.HandlerFunc(writeHealthNotFound))
+		if r.guarded {
+			guardHealth = guard.WithGuardProbe(http.HandlerFunc(writeHealthNotFound))
+		}
+	} else if r.guarded {
+		return errors.New("managed guard probe unavailable")
 	}
 	r.mu.Lock()
 	r.handler = handler

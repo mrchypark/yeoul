@@ -98,6 +98,34 @@ func TestGuardedManagedRuntime(t *testing.T) {
 			t.Errorf("unauth %s: got %d, want %d", tc.path, w.Code, tc.status)
 		}
 	}
+
+	// Unguarded managed clusters (for example planned NoPVC blue-green
+	// rollouts with automaticRecovery: "OFF" and no guard profile fields)
+	// must still serve /recovery/probe so operator cutover readiness checks
+	// do not receive 404.
+	unguarded := newManagedRuntime(&guardBackend{}, "client", &testManagedEngine{}, "8080")
+	if err := unguarded.activate(); err != nil {
+		t.Fatal(err)
+	}
+	defer unguarded.close()
+	for _, tc := range []struct {
+		path, token string
+		status      int
+	}{
+		{probe, "operator", 200}, {probe, "client", 403}, {probe, "", 403},
+		{"/readyz", "client", 204}, {"/readyz", "operator", 401},
+		{"/health/ready", "", 401}, {"/health/ready", "client", 404},
+	} {
+		req := httptest.NewRequest("GET", tc.path, nil)
+		if tc.token != "" {
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+		}
+		w := httptest.NewRecorder()
+		unguarded.ServeHTTP(w, req)
+		if w.Code != tc.status {
+			t.Errorf("unguarded %s: got %d, want %d", tc.path, w.Code, tc.status)
+		}
+	}
 }
 
 func TestGuardedManagedRuntimeHealthListenerProbe(t *testing.T) {
