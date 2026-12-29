@@ -1,4 +1,5 @@
 *.lbug
 *.ltdb
+/dist/
 go.work
 go.work.sum

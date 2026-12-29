@@ -16,6 +16,7 @@ import (
 	engine "github.com/mrchypark/rhiza"
 	"github.com/mrchypark/rhiza/pkg/managedruntime"
 	"github.com/mrchypark/rhiza/pkg/managedsql"
+	"github.com/mrchypark/rhiza/pkg/network"
 	"github.com/mrchypark/rhiza/pkg/operator"
 )
 
@@ -84,8 +85,8 @@ func decodeManagedProfile(r io.Reader) (ManagedProfile, error) {
 
 func (b *managedBackend) WithGuardProbe(next http.Handler) http.Handler {
 	if b == nil || b.runtime == nil || b.runtime.Host() == nil {
-		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			http.Error(w, "managed guard probe unavailable", http.StatusServiceUnavailable)
+		return managedruntime.GuardProbeHandler(next, func(context.Context, string, string) (network.RecoveryProbe, error) {
+			return network.RecoveryProbe{}, errors.New("managed guard probe unavailable")
 		})
 	}
 	return managedruntime.GuardProbeHandler(next, b.runtime.Host().GuardProbe)
