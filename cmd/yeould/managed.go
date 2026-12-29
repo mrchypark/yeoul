@@ -95,10 +95,11 @@ type managedRuntime struct {
 	newHandler func(yeoul.Engine) http.Handler
 	guarded    bool
 
-	mu       sync.RWMutex
-	active   bool
-	stopping bool
-	handler  http.Handler
+	mu          sync.RWMutex
+	active      bool
+	stopping    bool
+	handler     http.Handler
+	guardHealth http.Handler
 
 	closeOnce sync.Once
 	closeErr  error
@@ -135,6 +136,7 @@ func (r *managedRuntime) activate() error {
 	if handler == nil {
 		return errors.New("managed HTTP handler unavailable")
 	}
+	var guardHealth http.Handler
 	if r.guarded {
 		guard, ok := r.backend.(interface {
 			WithGuardProbe(http.Handler) http.Handler
@@ -143,9 +145,11 @@ func (r *managedRuntime) activate() error {
 			return errors.New("managed guard probe unavailable")
 		}
 		handler = guard.WithGuardProbe(handler)
+		guardHealth = guard.WithGuardProbe(http.HandlerFunc(writeHealthNotFound))
 	}
 	r.mu.Lock()
 	r.handler = handler
+	r.guardHealth = guardHealth
 	r.active = true
 	r.stopping = false
 	r.mu.Unlock()
@@ -178,6 +182,7 @@ func (r *managedRuntime) close() error {
 		r.active = false
 		r.stopping = true
 		r.handler = nil
+		r.guardHealth = nil
 		engine := r.engine
 		r.engine = nil
 		r.mu.Unlock()
@@ -240,15 +245,36 @@ func (r *managedRuntime) serveAPIReady(w http.ResponseWriter, req *http.Request)
 }
 
 // ServeHealthHTTP is the kubelet probe surface. It exposes no response body,
-// error detail, or application data and requires no authentication.
+// error detail, or application data and requires no authentication. When
+// guarded recovery is active, it also serves the authenticated /recovery/probe
+// endpoint required by the operator.
 func (r *managedRuntime) ServeHealthHTTP(w http.ResponseWriter, req *http.Request) {
-	if req.URL.Path != "/readyz" {
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.WriteHeader(http.StatusNotFound)
+	if req.URL.Path == "/readyz" {
+		r.serveHealthReady(w, req)
 		return
 	}
-	r.serveHealthReady(w, req)
+	if r.guarded && req.URL.Path == "/recovery/probe" {
+		r.mu.RLock()
+		active := r.active
+		stopping := r.stopping
+		guardHealth := r.guardHealth
+		r.mu.RUnlock()
+		if !active || stopping || guardHealth == nil {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		guardHealth.ServeHTTP(w, req)
+		return
+	}
+	writeHealthNotFound(w, req)
+}
+
+func writeHealthNotFound(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusNotFound)
 }
 
 func (r *managedRuntime) serveHealthReady(w http.ResponseWriter, req *http.Request) {

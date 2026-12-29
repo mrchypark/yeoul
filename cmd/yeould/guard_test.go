@@ -99,3 +99,67 @@ func TestGuardedManagedRuntime(t *testing.T) {
 		}
 	}
 }
+
+func TestGuardedManagedRuntimeHealthListenerProbe(t *testing.T) {
+	probe := "/recovery/probe?nonce=" + strings.Repeat("a", 64)
+	r := newManagedRuntime(&guardBackend{}, "client", &testManagedEngine{}, "8080")
+	r.guarded = true
+	if err := r.activate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, path, token string
+		status            int
+	}{
+		{"readyz", "/readyz", "", http.StatusNoContent},
+		{"probe valid", probe, "operator", http.StatusOK},
+		{"probe missing auth", probe, "", http.StatusForbidden},
+		{"probe client token", probe, "client", http.StatusForbidden},
+		{"probe bad nonce", "/recovery/probe?nonce=" + strings.Repeat("b", 64), "operator", http.StatusForbidden},
+		{"non-canonical recovery path", "/recovery/other", "operator", http.StatusNotFound},
+		{"api path on health listener", "/v1/facts", "client", http.StatusNotFound},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		if tc.token != "" {
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHealthHTTP(w, req)
+		if w.Code != tc.status {
+			t.Errorf("%s (%s): got %d, want %d", tc.name, tc.path, w.Code, tc.status)
+		}
+	}
+
+	r.markStopping()
+	req := httptest.NewRequest(http.MethodGet, probe, nil)
+	req.Header.Set("Authorization", "Bearer operator")
+	w := httptest.NewRecorder()
+	r.ServeHealthHTTP(w, req)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("stopping probe: got %d, want %d", w.Code, http.StatusServiceUnavailable)
+	}
+
+	if err := r.close(); err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest(http.MethodGet, probe, nil)
+	req.Header.Set("Authorization", "Bearer operator")
+	w = httptest.NewRecorder()
+	r.ServeHealthHTTP(w, req)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("closed probe: got %d, want %d", w.Code, http.StatusServiceUnavailable)
+	}
+
+	unguarded := newManagedRuntime(&guardBackend{}, "client", &testManagedEngine{}, "8080")
+	if err := unguarded.activate(); err != nil {
+		t.Fatal(err)
+	}
+	defer unguarded.close()
+	req = httptest.NewRequest(http.MethodGet, probe, nil)
+	req.Header.Set("Authorization", "Bearer operator")
+	w = httptest.NewRecorder()
+	unguarded.ServeHealthHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Errorf("unguarded probe: got %d, want %d", w.Code, http.StatusNotFound)
+	}
+}
