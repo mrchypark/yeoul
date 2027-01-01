@@ -153,15 +153,15 @@ paths do not need renaming.
 
 ### Current source dependencies
 
-Rhiza v0.55.1 keeps archive compression and inline archive tails opt-in and
+Rhiza v0.57.0 keeps archive compression and inline archive tails opt-in and
 unsupported for Local and managed deployments; Yeoul leaves both disabled.
-v0.55.1 is for new clusters and fresh Local stores only. Start with an empty
+v0.57.0 is for new clusters and fresh Local stores only. Start with an empty
 data directory and a new archive prefix. Do not reuse an earlier release's
 WAL, shared archive, or Local backup archive. Preserve earlier installations
 for logical export with the matching old binaries, and do not mix peer
 versions or perform a rolling upgrade.
 
-The current source dependencies are Rhiza v0.55.1 and `latticedb-go` v0.19.0;
+The current source dependencies are Rhiza v0.57.0 and `latticedb-go` v0.19.0;
 Rhiza requires Go 1.27.5. Local Rhiza declares `YeoulRecord.key` (preserving
 compatibility with existing local stores and backups while using `latticedb-go`
 v0.19.0 `IN` index probing for batched startup replay), and new Managed HA

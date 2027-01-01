@@ -143,8 +143,8 @@ if [ "${YEOUL_HA_KIRI_LAB:-0}" = "1" ]; then
 	esac
 
 	rhiza_operator_repository=ghcr.io/mrchypark/rhiza-operator
-	rhiza_operator_version=v0.55.1
-	rhiza_operator_digest=sha256:811b7baefc09d3bcb925eddc803a0ae8cf1c1163d32be565563b559a35053961
+	rhiza_operator_version=v0.1.8
+	rhiza_operator_digest=sha256:0925789631914b6eb31e2230c8fc27026bf34d0bdf28edaa0385de3811c687db
 
 	jq -e '
 		.ProfileSecretName == "yeoul-runtime"
@@ -413,7 +413,7 @@ if [ "${YEOUL_HA_KIRI_LAB:-0}" = "1" ]; then
 				and (any($p.volumes[]?; .name == "rhiza-data" and (.emptyDir != null)))
 				and (any($p.volumes[]?; .name == "tmp" and (.emptyDir != null)))
 				and (any($p.volumes[]?; .name == "rhiza-runtime-profile" and .secret.secretName == "yeoul-runtime" and (any(.secret.items[]?; .key == "runtime.json" and .path == "runtime.json"))))
-		' >/dev/null || fail "generated Deployment does not match the Rhiza v0.55.1 embedded runtime contract"
+		' >/dev/null || fail "generated Deployment does not match the Rhiza v0.57.0 embedded runtime contract"
 	}
 
 	assert_pod_runtime() {
